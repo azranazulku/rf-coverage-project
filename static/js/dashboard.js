@@ -324,7 +324,7 @@ function drawCompareChart(result) {
 }
 
 function drawLearningCurve(c) {
-  const w = 270, h = 180, padL = 30, padR = 10, padT = 12, padB = 26;
+  const w = 270, h = 190, padL = 30, padR = 10, padT = 24, padB = 26;
   const names = MODEL_ORDER.filter(n => n in c.rmse);
   const all = names.flatMap(n => c.rmse[n]).concat([c.okumura_rmse]);
   const lo = Math.floor(Math.min(...all)), hi = Math.ceil(Math.max(...all));
@@ -346,7 +346,7 @@ function drawLearningCurve(c) {
     <svg width="${w}" height="${h}" style="display:block;margin:0 auto;">
       ${grid}${ticks}
       <text x="${(padL + w - padR) / 2}" y="${h - 1}" fill="#8b909c" font-size="9" text-anchor="middle">training points</text>
-      <text x="2" y="${padT - 3}" fill="#8b909c" font-size="9">RMSE dB</text>
+      <text x="2" y="10" fill="#8b909c" font-size="9">RMSE (dB)</text>
       ${ok}${lines}
     </svg>
     <div style="display:flex;gap:4px 10px;flex-wrap:wrap;justify-content:center;font-size:10px;color:var(--muted);margin-top:4px;">
@@ -366,6 +366,10 @@ $('compare-btn').addEventListener('click', async () => {
     const v = $(id).value.trim();
     if (v !== '') params.set(key, v);
   }
+  const btn = $('compare-btn'), wait = $('compare-wait');
+  btn.disabled = true;
+  btn.textContent = 'Computing…';
+  wait.classList.remove('hidden');
   try {
     const data = await RF.getJson(`/api/compare?${params}`);
     lastParams = params;
@@ -382,6 +386,10 @@ $('compare-btn').addEventListener('click', async () => {
   } catch (e) {
     err.textContent = e.message || 'Comparison failed.';
     err.classList.remove('hidden');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Compare';
+    wait.classList.add('hidden');
   }
 });
 

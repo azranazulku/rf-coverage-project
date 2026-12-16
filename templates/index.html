@@ -137,8 +137,9 @@
           <div class="field"><label for="ref-tx">Tx power (dBm)</label><input id="ref-tx" inputmode="decimal" value="20"></div>
         </div>
         <button class="primary-btn" id="compare-btn" type="button">Compare</button>
+        <div class="hint hidden" id="compare-wait">Computing: every model is trained 10 times (random and spatial CV). About 10-20 s on the Pi…</div>
         <div class="hint">Drag the purple marker to move the reference point. Frequency defaults to the median
-          measured channel. Needs at least 10 points. Errors are 5-fold cross-validated.</div>
+          measured channel. Needs at least 10 points.</div>
         <button class="ghost-btn hidden" id="save-ref-btn" type="button" style="margin-top:8px;width:100%;">Save reference to this session</button>
         <div class="error hidden" id="compare-error"></div>
         <div id="compare-result" class="hidden">

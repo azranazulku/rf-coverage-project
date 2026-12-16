@@ -9,6 +9,9 @@ def test_pages_and_security_headers(client):
         assert resp.status_code == 200
         assert "default-src 'self'" in resp.headers["Content-Security-Policy"]
         assert resp.headers["X-Frame-Options"] == "DENY"
+        assert resp.headers["Cache-Control"] == "no-cache"
+    assert client.get("/static/js/dashboard.js").headers["Cache-Control"] == "no-cache"
+    assert client.get("/api/status").headers["Cache-Control"] == "no-store"
 
 
 def test_control_requires_pin(client):

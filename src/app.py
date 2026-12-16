@@ -103,6 +103,10 @@ def create_app():
         resp.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
         if request.path.startswith("/api/"):
             resp.headers["Cache-Control"] = "no-store"
+        else:
+            # Pages and static files: the browser must re-check them, so an update on
+            # the Pi is picked up on the next load instead of mixing old and new code.
+            resp.headers["Cache-Control"] = "no-cache"
         return resp
 
     @app.errorhandler(400)
