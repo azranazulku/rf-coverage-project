@@ -1,14 +1,16 @@
 # RF Coverage Survey
 
 A low-cost Wi-Fi coverage mapping system built on a Raspberry Pi 4 and a u-blox NEO-6M GPS.
-It records received signal strength (RSSI) together with GPS position while you walk,
-shows the coverage live on a map, and compares **machine-learning predictions** of the
-signal against the classical **Okumura-Hata path-loss model**.
+It records received signal strength (RSSI) together with GPS position while you walk and
+shows the coverage live on a map. The research question: **is machine learning's advantage
+over classical propagation models real when it is tested fairly?** Four ML regressors are
+compared with a fitted log-distance model and three fixed formulas (Okumura-Hata, COST-231 Hata,
+free-space) under random and spatial cross-validation, against a measured noise floor.
 
 The field workflow is controlled from a phone: the phone provides the Wi-Fi hotspot that is
 measured, and the same phone runs the control app (an installable web app).
 
-![CI](../../actions/workflows/ci.yml/badge.svg)
+[![CI](https://github.com/azranazulku/rf-coverage-project/actions/workflows/ci.yml/badge.svg)](https://github.com/azranazulku/rf-coverage-project/actions/workflows/ci.yml)
 
 ## Features
 
@@ -80,7 +82,7 @@ Open `/control`, enter `dev-pin`, start a session and watch points appear.
 ## Installation on the Raspberry Pi
 
 ```bash
-git clone https://github.com/<your-user>/rf-coverage-project.git
+git clone https://github.com/azranazulku/rf-coverage-project.git
 cd rf-coverage-project
 bash deploy/install.sh
 ```
@@ -112,7 +114,7 @@ Wi-Fi interface and default model parameters.
 | GET | `/api/transfer?train=&test=&freq=&tx=` | – | Train on one session, test on another |
 | GET | `/api/predict-grid?session=&model=` | – | Predicted signal on a grid (coverage map) |
 | GET | `/api/export?format=csv\|geojson&session=` | – | Download |
-| POST | `/api/sessions/start` | PIN | `{name, reference_here}` |
+| POST | `/api/sessions/start` | PIN | `{name, notes, reference_here}` |
 | POST | `/api/sessions/stop` | PIN | Stop the active session |
 | POST | `/api/sessions/<id>/reference` | PIN | `{lat, lon}` or `{here: true}` |
 | POST | `/api/sessions/<id>/notes` | PIN | `{notes}` |
@@ -123,6 +125,8 @@ Wi-Fi interface and default model parameters.
 PIN-protected calls send the PIN in the `X-Control-Token` header.
 
 ## Research question and methodology
+
+*Status: system complete and verified on hardware; field measurements in progress. Results will be added here.*
 
 **Is machine learning's advantage over classical propagation models real when it is evaluated fairly?**
 Beating an untuned empirical formula is easy; the study therefore compares every model against a
@@ -156,10 +160,11 @@ Planned: LOS/NLOS and bearing features, more environments and transmitters.
 ## Project structure
 
 ```
-src/        collector.py, server.py, app.py, db.py, gps.py, wifi.py, ml_model.py, mock_data.py, config.py
+src/        collector.py, server.py, app.py, db.py, gps.py, wifi.py, power.py, weather.py,
+            ml_model.py, mock_data.py, config.py
 templates/  index.html (dashboard), control.html (phone app)
 static/     css, js, icons, manifest, vendored Leaflet
-deploy/     systemd units, install.sh, update.sh
+deploy/     systemd units, install.sh, install-units.sh, update.sh
 tests/      pytest suite
 docs/       field checklist
 ```
