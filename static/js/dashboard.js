@@ -256,53 +256,111 @@ $('panel-toggle').addEventListener('click', () => $('side-panel').classList.togg
 
 // --- comparison ---------------------------------------------------------------------
 
-function renderRmseBars(modelRmse, best) {
-  const max = Math.max(...Object.values(modelRmse));
-  $('rmse-bars').innerHTML = Object.entries(modelRmse)
-    .sort((a, b) => a[1] - b[1])
-    .map(([name, rmse]) => {
-      const pct = Math.max(4, (rmse / max) * 100);
-      const isBest = name === best;
-      const color = name === 'okumura_hata' ? '#8b909c' : (isBest ? '#33c17a' : '#4f8cff');
-      return `<div style="margin:4px 0;">
-          <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--muted);">
-            <span>${RF.modelLabel(name)}${isBest ? ' ★' : ''}</span><span>${rmse.toFixed(2)} dB</span>
-          </div>
-          <div style="background:var(--panel-2);border-radius:4px;height:6px;overflow:hidden;">
-            <div style="width:${pct}%;height:100%;background:${color};"></div>
-          </div></div>`;
-    }).join('');
+// Fixed colour per model (dark-theme categorical slots, validated order); Okumura-Hata is the grey reference.
+const MODEL_COLORS = {
+  random_forest: '#338ced',
+  linear_regression: '#e76624',
+  knn: '#00a888',
+  gradient_boosting: '#d28e05',
+  log_distance: '#e24d8b',
+  okumura_hata: '#8b909c',
+};
+const MODEL_ORDER = ['random_forest', 'linear_regression', 'knn', 'gradient_boosting', 'log_distance', 'okumura_hata'];
+const BASELINES = ['log_distance', 'okumura_hata'];
+let lastParams = null;
+
+const signed = v => `${v > 0 ? '+' : ''}${v}%`;
+
+function renderRmseTable(data) {
+  const rnd = data.evaluation.random, spa = data.evaluation.spatial;
+  const names = MODEL_ORDER.filter(n => n in rnd.model_rmse)
+    .sort((a, b) => rnd.model_rmse[a] - rnd.model_rmse[b]);
+  const cell = (ev, n) => {
+    const best = n === ev.best_model;
+    return `<td class="${best ? 'best' : ''}">${ev.model_rmse[n].toFixed(2)}${best ? ' ★' : ''}</td>`;
+  };
+  $('rmse-table').innerHTML =
+    '<tr><th>Model</th><th>Random CV</th><th>Spatial CV</th></tr>' +
+    names.map(n => `<tr class="${BASELINES.includes(n) ? 'baseline' : ''}">
+        <td><span class="swatch-line" style="background:${MODEL_COLORS[n]};"></span>${RF.modelLabel(n)}</td>
+        ${cell(rnd, n)}${cell(spa, n)}</tr>`).join('');
+}
+
+function setSigned(id, random, spatial) {
+  const el = $(id);
+  el.textContent = `${signed(random)} / ${signed(spatial)}`;
+  el.title = 'random CV / spatial CV';
+  el.style.color = random >= 0 && spatial >= 0 ? '#33c17a' : (random < 0 && spatial < 0 ? '#e5484d' : '#e6b800');
 }
 
 function drawCompareChart(result) {
   const w = 270, h = 150, pad = 26;
   const pts = result.points, curve = result.okumura_curve;
   const maxDist = Math.max(...pts.map(p => p.distance_m), ...curve.map(p => p.distance_m), 1);
-  const values = pts.flatMap(p => [p.actual, p.ml_prediction]).concat(curve.map(p => p.okumura_prediction));
+  const values = pts.flatMap(p => [p.actual, p.ml_prediction])
+    .concat(curve.flatMap(p => [p.okumura_prediction, p.log_distance_prediction]));
   const minS = Math.min(...values), maxS = Math.max(...values);
   const x = d => pad + (d / maxDist) * (w - 2 * pad);
   const y = s => h - pad - ((s - minS) / (maxS - minS || 1)) * (h - 2 * pad);
-  const path = curve.map((p, i) => `${i ? 'L' : 'M'} ${x(p.distance_m).toFixed(1)} ${y(p.okumura_prediction).toFixed(1)}`).join(' ');
-  const actual = pts.map(p => `<circle cx="${x(p.distance_m).toFixed(1)}" cy="${y(p.actual).toFixed(1)}" r="2.4" fill="#e6e8eb"/>`).join('');
-  const ml = pts.map(p => `<circle cx="${x(p.distance_m).toFixed(1)}" cy="${y(p.ml_prediction).toFixed(1)}" r="2" fill="#4f8cff" fill-opacity="0.85"/>`).join('');
+  const line = key => curve.map((p, i) => `${i ? 'L' : 'M'} ${x(p.distance_m).toFixed(1)} ${y(p[key]).toFixed(1)}`).join(' ');
+  const best = result.best_model;
+  const actual = pts.map(p => `<circle cx="${x(p.distance_m).toFixed(1)}" cy="${y(p.actual).toFixed(1)}" r="2.4" fill="#e6e8eb"><title>${p.distance_m} m: measured ${p.actual} dBm</title></circle>`).join('');
+  const ml = pts.map(p => `<circle cx="${x(p.distance_m).toFixed(1)}" cy="${y(p.ml_prediction).toFixed(1)}" r="2" fill="${MODEL_COLORS[best]}" fill-opacity="0.85"><title>${p.distance_m} m: ${RF.modelLabel(best)} ${p.ml_prediction} dBm</title></circle>`).join('');
   $('compare-chart').innerHTML = `
     <svg width="${w}" height="${h}" style="display:block;margin:0 auto;">
       <text x="${pad}" y="12" fill="#8b909c" font-size="9">${maxS.toFixed(0)} dBm</text>
       <text x="${pad}" y="${h - 4}" fill="#8b909c" font-size="9">${minS.toFixed(0)} dBm</text>
       <text x="${w - pad}" y="${h - 4}" fill="#8b909c" font-size="9" text-anchor="end">${maxDist.toFixed(0)} m</text>
-      <path d="${path}" fill="none" stroke="#e6b800" stroke-width="1.6" stroke-dasharray="3 3"/>
+      <path d="${line('okumura_prediction')}" fill="none" stroke="${MODEL_COLORS.okumura_hata}" stroke-width="2" stroke-dasharray="4 3"/>
+      <path d="${line('log_distance_prediction')}" fill="none" stroke="${MODEL_COLORS.log_distance}" stroke-width="2"/>
       ${ml}${actual}
     </svg>
-    <div style="display:flex;gap:10px;justify-content:center;font-size:10px;color:var(--muted);margin-top:4px;">
-      <span>● measured</span><span style="color:#4f8cff;">● ${RF.modelLabel(result.best_model)}</span>
-      <span style="color:#e6b800;">- - Okumura-Hata</span>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;font-size:10px;color:var(--muted);margin-top:4px;">
+      <span>● measured</span>
+      <span><span class="swatch-line" style="background:${MODEL_COLORS[best]};height:6px;width:6px;border-radius:50%;"></span>${RF.modelLabel(best)}</span>
+      <span><span class="swatch-line" style="background:${MODEL_COLORS.log_distance};"></span>fitted log-distance</span>
+      <span><span class="swatch-line" style="background:${MODEL_COLORS.okumura_hata};"></span>Okumura-Hata</span>
     </div>`;
+}
+
+function drawLearningCurve(c) {
+  const w = 270, h = 180, padL = 30, padR = 10, padT = 12, padB = 26;
+  const names = MODEL_ORDER.filter(n => n in c.rmse);
+  const all = names.flatMap(n => c.rmse[n]).concat([c.okumura_rmse]);
+  const lo = Math.floor(Math.min(...all)), hi = Math.ceil(Math.max(...all));
+  const step = (w - padL - padR) / Math.max(1, c.sizes.length - 1);
+  const x = i => padL + i * step;
+  const y = v => padT + (hi - v) / (hi - lo || 1) * (h - padT - padB);
+  const grid = [lo, (lo + hi) / 2, hi].map(v => `<line x1="${padL}" x2="${w - padR}" y1="${y(v)}" y2="${y(v)}" stroke="#262b36"/>
+      <text x="${padL - 4}" y="${y(v) + 3}" fill="#8b909c" font-size="9" text-anchor="end">${v.toFixed(0)}</text>`).join('');
+  const ticks = c.sizes.map((s, i) => `<text x="${x(i)}" y="${h - 12}" fill="#8b909c" font-size="9" text-anchor="middle">${s}</text>`).join('');
+  const lines = names.map(n => {
+    const v = c.rmse[n];
+    const d = v.map((val, i) => `${i ? 'L' : 'M'} ${x(i).toFixed(1)} ${y(val).toFixed(1)}`).join(' ');
+    const dots = v.map((val, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(val).toFixed(1)}" r="4" fill="${MODEL_COLORS[n]}" stroke="#161a22" stroke-width="2"><title>${RF.modelLabel(n)}: ${val} dB with ${c.sizes[i]} training points</title></circle>`).join('');
+    return `<path d="${d}" fill="none" stroke="${MODEL_COLORS[n]}" stroke-width="2"/>${dots}`;
+  }).join('');
+  const ok = `<line x1="${padL}" x2="${w - padR}" y1="${y(c.okumura_rmse)}" y2="${y(c.okumura_rmse)}" stroke="${MODEL_COLORS.okumura_hata}" stroke-width="2" stroke-dasharray="4 3"><title>Okumura-Hata: ${c.okumura_rmse} dB (needs no training data)</title></line>`;
+  $('curve-chart').innerHTML = `
+    <div style="font-size:11px;font-weight:600;margin-bottom:4px;">Test error vs. number of training points</div>
+    <svg width="${w}" height="${h}" style="display:block;margin:0 auto;">
+      ${grid}${ticks}
+      <text x="${(padL + w - padR) / 2}" y="${h - 1}" fill="#8b909c" font-size="9" text-anchor="middle">training points</text>
+      <text x="2" y="${padT - 3}" fill="#8b909c" font-size="9">RMSE dB</text>
+      ${ok}${lines}
+    </svg>
+    <div style="display:flex;gap:4px 10px;flex-wrap:wrap;justify-content:center;font-size:10px;color:var(--muted);margin-top:4px;">
+      ${names.concat(['okumura_hata']).map(n => `<span><span class="swatch-line" style="background:${MODEL_COLORS[n]};"></span>${RF.modelLabel(n)}</span>`).join('')}
+    </div>
+    <div class="hint">Spatial CV, ${c.folds} held-out areas, ${c.repeats} random subsets per size. Where a line flattens, more points stop helping.</div>`;
 }
 
 $('compare-btn').addEventListener('click', async () => {
   const err = $('compare-error');
   err.classList.add('hidden');
   $('compare-result').classList.add('hidden');
+  $('curve-chart').innerHTML = '';
+  $('curve-error').classList.add('hidden');
   const params = new URLSearchParams({ session: sessionQuery() });
   for (const [key, id] of [['lat', 'ref-lat'], ['lon', 'ref-lon'], ['freq', 'ref-freq'], ['tx', 'ref-tx']]) {
     const v = $(id).value.trim();
@@ -310,20 +368,37 @@ $('compare-btn').addEventListener('click', async () => {
   }
   try {
     const data = await RF.getJson(`/api/compare?${params}`);
-    $('rmse-ml-label').textContent = `${RF.modelLabel(data.best_model)} RMSE (best)`;
-    $('rmse-ml').textContent = `${data.ml_rmse_db} dB`;
-    $('rmse-ok').textContent = `${data.okumura_rmse_db} dB`;
+    lastParams = params;
+    const rnd = data.evaluation.random, spa = data.evaluation.spatial;
+    renderRmseTable(data);
+    setSigned('imp-ok', rnd.improvement_vs_okumura_pct, spa.improvement_vs_okumura_pct);
+    setSigned('imp-ld', rnd.improvement_vs_log_distance_pct, spa.improvement_vs_log_distance_pct);
     $('bias-ok').textContent = `${data.okumura_bias_db > 0 ? '+' : ''}${data.okumura_bias_db} dB`;
-    const imp = $('improvement');
-    imp.textContent = `${data.improvement_pct >= 0 ? '+' : ''}${data.improvement_pct}%`;
-    imp.style.color = data.improvement_pct >= 0 ? '#33c17a' : '#e5484d';
+    const fit = data.log_distance_fit;
+    $('ld-n').textContent = `${fit.path_loss_exponent} (${fit.signal_at_1m_dbm} dBm @1 m)`;
     if (!$('ref-freq').value) $('ref-freq').placeholder = `auto (${data.reference.frequency_mhz})`;
-    renderRmseBars(data.model_rmse, data.best_model);
     drawCompareChart(data);
     $('compare-result').classList.remove('hidden');
   } catch (e) {
     err.textContent = e.message || 'Comparison failed.';
     err.classList.remove('hidden');
+  }
+});
+
+$('curve-btn').addEventListener('click', async () => {
+  if (!lastParams) return;
+  const btn = $('curve-btn'), wait = $('curve-wait'), err = $('curve-error');
+  btn.disabled = true;
+  wait.classList.remove('hidden');
+  err.classList.add('hidden');
+  try {
+    drawLearningCurve(await RF.getJson(`/api/learning-curve?${lastParams}`));
+  } catch (e) {
+    err.textContent = e.message || 'Learning curve failed.';
+    err.classList.remove('hidden');
+  } finally {
+    btn.disabled = false;
+    wait.classList.add('hidden');
   }
 });
 

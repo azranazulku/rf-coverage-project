@@ -18,8 +18,8 @@ measured, and the same phone runs the control app (an installable web app).
 - **Dashboard** (`/`): points / heatmap / route views, per-session statistics, chronological
   playback, CSV and GeoJSON export.
 - **Sessions**: every field run is stored separately with its own reference point (signal source).
-- **Model comparison**: Random Forest, Linear Regression, k-NN and Gradient Boosting vs.
-  Okumura-Hata, evaluated with 5-fold cross-validation (RMSE, MAE, bias).
+- **Model comparison**: four ML regressors vs. a fitted log-distance model and Okumura-Hata,
+  under random and spatial cross-validation, plus a learning curve (how many points are enough).
 - **Runs by itself**: two systemd services start at boot; no terminal needed in the field.
 - **Mock mode**: the whole system can be developed and demonstrated without hardware.
 
@@ -95,7 +95,8 @@ Wi-Fi interface and default model parameters.
 | GET | `/api/sessions` | – | All sessions with point counts |
 | GET | `/api/measurements?session=<id\|all>` | – | Measurements |
 | GET | `/api/stats?session=` | – | Min/max/mean/std, weak points, area |
-| GET | `/api/compare?session=&lat=&lon=&freq=&tx=` | – | ML vs. Okumura-Hata |
+| GET | `/api/compare?session=&lat=&lon=&freq=&tx=` | – | Models vs. baselines, random and spatial CV |
+| GET | `/api/learning-curve?session=&lat=&lon=&freq=&tx=` | – | Error vs. number of training points |
 | GET | `/api/export?format=csv\|geojson&session=` | – | Download |
 | POST | `/api/sessions/start` | PIN | `{name, reference_here}` |
 | POST | `/api/sessions/stop` | PIN | Stop the active session |
@@ -104,20 +105,29 @@ Wi-Fi interface and default model parameters.
 
 PIN-protected calls send the PIN in the `X-Control-Token` header.
 
-## Methodology and limitations
+## Research question and methodology
 
-- **Feature**: the only input feature is the great-circle distance to the reference point,
-  so that the ML models and Okumura-Hata are compared on the same information.
-- **Evaluation**: 5-fold cross-validation; every point is predicted by a model that did not see it.
-- **Okumura-Hata** predicts path loss; received power is `Tx power − path loss` (Tx power is
-  configurable, 20 dBm by default). The model was fitted for 150–1500 MHz and 1–20 km, so at
-  2.4/5 GHz and distances of a few hundred metres it is an extrapolation. The reported *bias*
-  shows how much of its error is a constant offset.
-- RSSI from consumer Wi-Fi chips is quantised and averaged by the driver; one reading per second
-  is stored.
+**Is machine learning's advantage over classical propagation models real when it is evaluated fairly?**
+Beating an untuned empirical formula is easy; the study therefore compares every model against a
+fair baseline and under a strict test.
 
-Planned: LOS/NLOS and building-density features, more transmitters, COST-231 Hata and
-log-distance baselines.
+| Predictor | What it is |
+|-----------|------------|
+| Okumura-Hata | Fixed empirical formula, not tuned to the data. Fitted for 150–1500 MHz and 1–20 km, so at Wi-Fi frequencies and a few hundred metres it is an extrapolation. Predicted power = Tx power − path loss (Tx power configurable, 20 dBm by default); its bias is reported. |
+| Log-distance (fitted) | Same physics, two parameters fitted to the data: `signal = A + B·log10(d)`. Reports the path-loss exponent `n = −B/10` (≈2 free space, 2.7–3.5 urban). **The fair baseline.** |
+| Random Forest, Linear Regression, k-NN, Gradient Boosting | Machine-learning regressors from scikit-learn. |
+
+- **Feature:** great-circle distance to the reference point only, so all predictors get the same information.
+- **Random 5-fold cross-validation** and **spatial cross-validation** side by side. For the spatial
+  scheme, positions are clustered with k-means and a whole cluster is held out at a time; neighbouring
+  points are correlated, so random folds tend to flatter models that interpolate.
+- **Learning curve** (`/api/learning-curve`, dashboard button): spatial-CV error against the number of
+  training points (10, 20, 30, 50, …), 3 random subsets per size — *how many measurements are enough?*
+- `python3 src/ml_model.py <session_id> --curve` prints the same report in the terminal.
+
+Limitations: one transmitter and one feature; consumer Wi-Fi RSSI is quantised and averaged by the
+driver (a few dB of uncertainty); phone hotspots may adapt their transmit power.
+Planned: LOS/NLOS and bearing features, COST-231 Hata, more environments, a predicted coverage map.
 
 ## Project structure
 

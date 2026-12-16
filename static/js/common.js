@@ -44,6 +44,7 @@ const RF = (() => {
       linear_regression: 'Linear Regression',
       knn: 'k-NN',
       gradient_boosting: 'Gradient Boosting',
+      log_distance: 'Log-distance (fitted)',
       okumura_hata: 'Okumura-Hata',
     }[name] || name;
   }

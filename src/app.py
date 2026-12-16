@@ -194,8 +194,8 @@ def create_app():
             result.update(bbox=bbox, coverage_area_km2=round(width * height, 4))
         return jsonify(result)
 
-    @app.route("/api/compare")
-    def compare():
+    def model_inputs():
+        """Rows and model parameters shared by /api/compare and /api/learning-curve."""
         session_id = session_arg()
         rows = db.fetch_measurements(session_id)
         ref_lat, ref_lon = config.DEFAULT_REF_LAT, config.DEFAULT_REF_LON
@@ -205,17 +205,31 @@ def create_app():
                 ref_lat, ref_lon = session["ref_lat"], session["ref_lon"]
         freqs = [r["freq_mhz"] for r in rows if r.get("freq_mhz")]
         default_freq = statistics.median(freqs) if freqs else config.DEFAULT_FREQ_MHZ
+        return (
+            ml_model.usable_rows(rows),
+            float_arg("lat", ref_lat, -90, 90),
+            float_arg("lon", ref_lon, -180, 180),
+            float_arg("freq", default_freq, 100, 7000),
+            float_arg("tx", config.DEFAULT_TX_POWER_DBM, -30, 40),
+        )
 
-        lat = float_arg("lat", ref_lat, -90, 90)
-        lon = float_arg("lon", ref_lon, -180, 180)
-        freq = float_arg("freq", default_freq, 100, 7000)
-        tx = float_arg("tx", config.DEFAULT_TX_POWER_DBM, -30, 40)
-        usable = ml_model.usable_rows(rows)
+    def not_enough(found, needed):
+        # Fixed message built here; exception text is never sent to the client.
+        return jsonify(error=f"Not enough data yet: {found} points found, need at least {needed}."), 400
+
+    @app.route("/api/compare")
+    def compare():
+        usable, lat, lon, freq, tx = model_inputs()
         if len(usable) < ml_model.MIN_POINTS_FOR_MODEL:
-            # Fixed message built here; exception text is never sent to the client.
-            return jsonify(error=f"Not enough data yet: {len(usable)} points found, "
-                                 f"need at least {ml_model.MIN_POINTS_FOR_MODEL}."), 400
+            return not_enough(len(usable), ml_model.MIN_POINTS_FOR_MODEL)
         return jsonify(ml_model.compare_models(usable, lat, lon, freq, tx))
+
+    @app.route("/api/learning-curve")
+    def learning_curve():
+        usable, lat, lon, freq, tx = model_inputs()
+        if len(usable) < ml_model.MIN_POINTS_FOR_CURVE:
+            return not_enough(len(usable), ml_model.MIN_POINTS_FOR_CURVE)
+        return jsonify(ml_model.learning_curve(usable, lat, lon, freq, tx))
 
     @app.route("/api/export")
     def export():

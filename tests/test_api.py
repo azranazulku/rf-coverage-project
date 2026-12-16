@@ -91,3 +91,13 @@ def test_compare_not_enough_data_message(client):
     resp = client.get("/api/compare")
     assert resp.status_code == 400
     assert resp.get_json()["error"].startswith("Not enough data yet: 0 points")
+
+
+def test_learning_curve_endpoint(client):
+    assert client.get("/api/learning-curve").status_code == 400
+    sid = db.create_session("curve")
+    for i in range(40):
+        db.insert_measurement(sid, 39.925 + (i % 8) * 1e-4, 32.837 + (i // 8) * 1e-4, -40 - i)
+    resp = client.get(f"/api/learning-curve?session={sid}")
+    assert resp.status_code == 200
+    assert resp.get_json()["evaluation"] == "spatial"
