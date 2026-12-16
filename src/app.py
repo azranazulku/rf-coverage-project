@@ -210,11 +210,12 @@ def create_app():
         lon = float_arg("lon", ref_lon, -180, 180)
         freq = float_arg("freq", default_freq, 100, 7000)
         tx = float_arg("tx", config.DEFAULT_TX_POWER_DBM, -30, 40)
-        try:
-            result = ml_model.compare_models(ml_model.usable_rows(rows), lat, lon, freq, tx)
-        except ValueError as exc:
-            return jsonify(error=str(exc)), 400
-        return jsonify(result)
+        usable = ml_model.usable_rows(rows)
+        if len(usable) < ml_model.MIN_POINTS_FOR_MODEL:
+            # Fixed message built here; exception text is never sent to the client.
+            return jsonify(error=f"Not enough data yet: {len(usable)} points found, "
+                                 f"need at least {ml_model.MIN_POINTS_FOR_MODEL}."), 400
+        return jsonify(ml_model.compare_models(usable, lat, lon, freq, tx))
 
     @app.route("/api/export")
     def export():

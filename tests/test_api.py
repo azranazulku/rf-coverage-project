@@ -85,3 +85,9 @@ def test_legacy_database_is_upgraded(tmp_path, monkeypatch):
     db.init_db()
     rows = db.fetch_measurements()
     assert len(rows) == 1 and "session_id" in rows[0]
+
+
+def test_compare_not_enough_data_message(client):
+    resp = client.get("/api/compare")
+    assert resp.status_code == 400
+    assert resp.get_json()["error"].startswith("Not enough data yet: 0 points")
