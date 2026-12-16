@@ -44,6 +44,8 @@
     border-radius: 8px; padding: 8px 10px; font-size: 12px; margin-top: 10px; line-height: 1.4; }
   #mini-map { height: 240px; border-radius: 10px; }
   .links { display: flex; gap: 8px; }
+  .stop-box { margin-top: 12px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); }
+  .bad-box { background: rgba(229, 72, 77, 0.12); border-color: rgba(229, 72, 77, 0.45); color: var(--bad); }
   .links a, .links button { font-size: 12px; padding: 10px; }
 </style>
 </head>
@@ -65,6 +67,10 @@
         <label for="session-name">Session name</label>
         <input id="session-name" maxlength="80" placeholder="e.g. Campus walk 1" autocomplete="off">
       </div>
+      <div class="field" style="margin-top:10px;">
+        <label for="session-notes">Notes (optional)</label>
+        <input id="session-notes" maxlength="500" placeholder="weather, place, phone model, hotspot band" autocomplete="off">
+      </div>
       <label class="check"><input type="checkbox" id="ref-here" checked>
         <span>Use my current GPS position as the reference point. Start while standing next to the
           phone / hotspot (the signal source), then walk away.</span></label>
@@ -72,6 +78,20 @@
     </div>
 
     <div id="stop-form" class="hidden">
+      <div class="stop-box">
+        <div class="section-title" style="margin:0 0 6px;">Static stop (repeatability test)</div>
+        <div id="hold-idle">
+          <div class="field-row" style="margin:0;">
+            <div class="field"><input id="stop-label" maxlength="40" placeholder="label, e.g. 10 m" autocomplete="off"></div>
+            <button class="ghost-btn" id="hold-btn" type="button" style="flex:0 0 auto;padding:8px 12px;">Hold here</button>
+          </div>
+          <div class="hint">Stand still about 30 s at a marked distance from the phone. The spread of these readings is the measurement noise floor.</div>
+        </div>
+        <div id="hold-active" class="hidden">
+          <div style="font-size:14px;"><span class="dot rec"></span>Holding: <b id="hold-name">—</b> · <span id="hold-count">0</span> points</div>
+          <button class="ghost-btn" id="release-btn" type="button" style="width:100%;margin-top:8px;padding:10px;">Done, move on</button>
+        </div>
+      </div>
       <button class="ghost-btn" id="ref-now-btn" type="button" style="width:100%;margin-top:12px;padding:10px;">
         Set reference point to my current position</button>
       <button class="big-btn stop" id="stop-btn" type="button">■ Stop recording</button>
@@ -93,6 +113,13 @@
     <div class="row"><span>HDOP (lower is better)</span><span id="gps-hdop">—</span></div>
     <div class="row"><span>Best SNR</span><span id="gps-snr">—</span></div>
     <div class="warn-box hidden" id="gps-warning"></div>
+  </div>
+
+  <div class="card">
+    <div class="section-title">Raspberry Pi</div>
+    <div class="row"><span>Power</span><span id="pi-power">—</span></div>
+    <div class="row"><span>CPU temperature</span><span id="pi-temp">—</span></div>
+    <div class="warn-box hidden" id="pi-warning"></div>
   </div>
 
   <div class="card">

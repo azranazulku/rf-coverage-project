@@ -22,6 +22,8 @@ import db
 import ml_model
 
 MAX_SESSION_NAME = 80
+MAX_NOTES = 500
+MAX_STOP_LABEL = 40
 
 CSP = (
     "default-src 'self'; "
@@ -198,24 +200,27 @@ def create_app():
             result.update(bbox=bbox, coverage_area_km2=round(width * height, 4))
         return jsonify(result)
 
-    def model_inputs():
-        """Rows and model parameters shared by /api/compare and /api/learning-curve."""
-        session_id = session_arg()
-        rows = db.fetch_measurements(session_id)
-        ref_lat, ref_lon = config.DEFAULT_REF_LAT, config.DEFAULT_REF_LON
+    def session_reference(session_id):
         if session_id is not None:
             session = db.get_session(session_id)
             if session and session["ref_lat"] is not None:
-                ref_lat, ref_lon = session["ref_lat"], session["ref_lon"]
-        freqs = [r["freq_mhz"] for r in rows if r.get("freq_mhz")]
+                return session["ref_lat"], session["ref_lon"]
+        return config.DEFAULT_REF_LAT, config.DEFAULT_REF_LON
+
+    def model_inputs(session_id):
+        """Quality-filtered rows and model parameters for one session (or all)."""
+        measurements, excluded = ml_model.quality_filter(db.fetch_measurements(session_id))
+        ref_lat, ref_lon = session_reference(session_id)
+        freqs = [r["freq_mhz"] for r in measurements if r.get("freq_mhz")]
         default_freq = statistics.median(freqs) if freqs else config.DEFAULT_FREQ_MHZ
-        return (
-            ml_model.usable_rows(rows),
-            float_arg("lat", ref_lat, -90, 90),
-            float_arg("lon", ref_lon, -180, 180),
-            float_arg("freq", default_freq, 100, 7000),
-            float_arg("tx", config.DEFAULT_TX_POWER_DBM, -30, 40),
-        )
+        return {
+            "rows": ml_model.usable_rows(measurements),
+            "excluded": excluded,
+            "lat": float_arg("lat", ref_lat, -90, 90),
+            "lon": float_arg("lon", ref_lon, -180, 180),
+            "freq": float_arg("freq", default_freq, 100, 7000),
+            "tx": float_arg("tx", config.DEFAULT_TX_POWER_DBM, -30, 40),
+        }
 
     def not_enough(found, needed):
         # Fixed message built here; exception text is never sent to the client.
@@ -223,17 +228,57 @@ def create_app():
 
     @app.route("/api/compare")
     def compare():
-        usable, lat, lon, freq, tx = model_inputs()
-        if len(usable) < ml_model.MIN_POINTS_FOR_MODEL:
-            return not_enough(len(usable), ml_model.MIN_POINTS_FOR_MODEL)
-        return jsonify(ml_model.compare_models(usable, lat, lon, freq, tx))
+        m = model_inputs(session_arg())
+        if len(m["rows"]) < ml_model.MIN_POINTS_FOR_MODEL:
+            return not_enough(len(m["rows"]), ml_model.MIN_POINTS_FOR_MODEL)
+        result = ml_model.compare_models(m["rows"], m["lat"], m["lon"], m["freq"], m["tx"])
+        result["excluded_low_quality"] = m["excluded"]
+        return jsonify(result)
 
     @app.route("/api/learning-curve")
     def learning_curve():
-        usable, lat, lon, freq, tx = model_inputs()
-        if len(usable) < ml_model.MIN_POINTS_FOR_CURVE:
-            return not_enough(len(usable), ml_model.MIN_POINTS_FOR_CURVE)
-        return jsonify(ml_model.learning_curve(usable, lat, lon, freq, tx))
+        m = model_inputs(session_arg())
+        if len(m["rows"]) < ml_model.MIN_POINTS_FOR_CURVE:
+            return not_enough(len(m["rows"]), ml_model.MIN_POINTS_FOR_CURVE)
+        result = ml_model.learning_curve(m["rows"], m["lat"], m["lon"], m["freq"], m["tx"])
+        result["excluded_low_quality"] = m["excluded"]
+        return jsonify(result)
+
+    @app.route("/api/repeatability")
+    def repeatability():
+        session_id = session_arg()
+        ref = session_reference(session_id)
+        return jsonify(ml_model.repeatability(db.fetch_measurements(session_id), *ref))
+
+    @app.route("/api/transfer")
+    def transfer():
+        ids = []
+        for key in ("train", "test"):
+            try:
+                ids.append(int(request.args.get(key, "")))
+            except ValueError:
+                abort(400, description=f"{key} must be a session id")
+        if ids[0] == ids[1]:
+            abort(400, description="choose two different sessions")
+        train, test = (model_inputs(sid) for sid in ids)
+        for side in (train, test):
+            if len(side["rows"]) < ml_model.MIN_POINTS_FOR_MODEL:
+                return not_enough(len(side["rows"]), ml_model.MIN_POINTS_FOR_MODEL)
+        result = ml_model.transfer(train["rows"], session_reference(ids[0]),
+                                   test["rows"], session_reference(ids[1]),
+                                   test["freq"], test["tx"])
+        result.update(train_session=ids[0], test_session=ids[1])
+        return jsonify(result)
+
+    @app.route("/api/predict-grid")
+    def predict_grid():
+        m = model_inputs(session_arg())
+        model = request.args.get("model", "log_distance")
+        if model not in (*ml_model.ML_MODELS, "log_distance", *ml_model.FIXED_MODELS):
+            abort(400, description="unknown model")
+        if len(m["rows"]) < ml_model.MIN_POINTS_FOR_MODEL:
+            return not_enough(len(m["rows"]), ml_model.MIN_POINTS_FOR_MODEL)
+        return jsonify(ml_model.predict_grid(m["rows"], m["lat"], m["lon"], model, m["freq"], m["tx"]))
 
     @app.route("/api/export")
     def export():
@@ -282,6 +327,9 @@ def create_app():
             name = "Session " + db.now_iso()[:16].replace("T", " ")
         ref = current_position() if body.get("reference_here") else None
         session_id = db.start_session(name, *(ref or (None, None)))
+        notes = str(body.get("notes") or "").strip()[:MAX_NOTES]
+        if notes:
+            db.set_session_notes(session_id, notes)
         result = db.get_session(session_id)
         if body.get("reference_here") and ref is None:
             result["warning"] = ("Recording started, but the GPS has no fix yet, so the reference "
@@ -315,6 +363,33 @@ def create_app():
         if not db.update_session_reference(session_id, lat, lon):
             abort(404, description="session not found")
         return jsonify(db.get_session(session_id))
+
+    @app.route("/api/sessions/<int:session_id>/notes", methods=["POST"])
+    @require_token
+    def set_notes(session_id):
+        notes = str(json_body().get("notes") or "").strip()[:MAX_NOTES]
+        if not db.set_session_notes(session_id, notes or None):
+            abort(404, description="session not found")
+        return jsonify(db.get_session(session_id))
+
+    @app.route("/api/stops/start", methods=["POST"])
+    @require_token
+    def start_stop():
+        if db.active_session_id() is None:
+            return jsonify(error="Start a recording session first."), 409
+        label = str(json_body().get("label") or "").strip()[:MAX_STOP_LABEL]
+        if not label:
+            label = "stop " + db.now_iso()[11:19]
+        db.start_stop(label)
+        return jsonify(active_stop=label)
+
+    @app.route("/api/stops/end", methods=["POST"])
+    @require_token
+    def end_stop():
+        label = db.end_stop()
+        if label is None:
+            return jsonify(error="No stop is active."), 409
+        return jsonify(ended=label)
 
     @app.route("/api/sessions/<int:session_id>", methods=["DELETE"])
     @require_token

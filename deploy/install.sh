@@ -30,12 +30,11 @@ chmod 600 "$PROJECT_DIR/.env"
 echo "==> Making sure $USER_NAME can read the GPS serial port"
 sudo usermod -aG dialout "$USER_NAME"
 
+echo "==> Making sure $USER_NAME can read the Pi's power status (vcgencmd)"
+sudo usermod -aG video "$USER_NAME"
+
 echo "==> Installing systemd services"
-for unit in rf-web rf-collector; do
-  sed -e "s|@USER@|$USER_NAME|g" -e "s|@PROJECT_DIR@|$PROJECT_DIR|g" \
-    "$PROJECT_DIR/deploy/$unit.service" | sudo tee "/etc/systemd/system/$unit.service" >/dev/null
-done
-sudo systemctl daemon-reload
+bash "$PROJECT_DIR/deploy/install-units.sh"
 sudo systemctl enable --now rf-web rf-collector
 sudo systemctl restart rf-web rf-collector
 

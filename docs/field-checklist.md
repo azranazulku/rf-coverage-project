@@ -17,9 +17,21 @@
 6. Walk away slowly in different directions. Aim for 150-200 points; one point is taken per second.
 7. Tap **Stop recording**.
 
+### Repeatability test (noise floor), about 5 minutes
+1. Start a separate session, e.g. "Repeatability 1".
+2. At 5, 10, 20 and 50 m from the phone (pace it or use a tape), type the distance as the label,
+   tap **Hold here**, stand still about 30 s, then **Done, move on**.
+3. On the dashboard pick the session and press **Analyse static stops**. The pooled spread is the noise floor.
+
+### Watch the Raspberry Pi card
+- **Power: Under-voltage!** The power bank sags: use a 3 A bank and a short, thick cable, or the Pi slows down and may reboot.
+- **CPU temperature above 70 °C**: keep the Pi out of direct sun.
+
 ## Back home
 - Open the dashboard on the Mac (`http://cleopatra.local:5000`), pick the session,
-  run **Compare**, export CSV/GeoJSON for the report.
+  run **Compare** and **How many points are enough?**, then **Download results** (CSV, JSON, SVG).
+- With two or more walks, run the **Cross-session test** (train on one, test on the other).
+- Add notes to the session if you did not at the start (**Edit notes**).
 - Do not commit exported files: they contain real coordinates.
 
 ## Troubleshooting

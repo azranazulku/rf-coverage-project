@@ -46,6 +46,8 @@ const RF = (() => {
       gradient_boosting: 'Gradient Boosting',
       log_distance: 'Log-distance (fitted)',
       okumura_hata: 'Okumura-Hata',
+      cost231_hata: 'COST-231 Hata',
+      fspl: 'Free-space (FSPL)',
     }[name] || name;
   }
 

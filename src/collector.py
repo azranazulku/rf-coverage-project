@@ -21,10 +21,12 @@ import time
 
 import config
 import db
+import power
 import wifi
 from gps import GpsState
 
 HEARTBEAT_INTERVAL_S = 1.0
+POWER_INTERVAL_S = 10.0
 
 _running = True
 
@@ -34,15 +36,32 @@ def _stop(_signum, _frame):
     _running = False
 
 
-def publish_status(mode, gps_connected, gps_state, link, session_id):
+def publish_status(mode, gps_connected, gps_state, link, session_id, health=None):
     db.set_state("collector_status", {
         "mode": mode,
         "gps_connected": gps_connected,
         "gps": gps_state.as_dict(),
         "wifi": link,
         "recording_session_id": session_id,
+        "active_stop": db.active_stop() if session_id is not None else None,
+        "power": health,
         "time": db.now_iso(),
     })
+
+
+class HealthReader:
+    """Reads power/temperature at most every POWER_INTERVAL_S seconds."""
+
+    def __init__(self, reader=power.read_health):
+        self.reader = reader
+        self.last = None
+        self.at = -1e9
+
+    def get(self):
+        now = time.monotonic()
+        if now - self.at >= POWER_INTERVAL_S:
+            self.last, self.at = self.reader(), now
+        return self.last
 
 
 def record_if_active(session_id, gps_state, link):
@@ -57,6 +76,7 @@ def record_if_active(session_id, gps_state, link):
         hdop=gps_state.hdop,
         ssid=link["ssid"] if link else None,
         freq_mhz=link["freq_mhz"] if link else None,
+        stop_label=db.active_stop(),
     )
     return True
 
@@ -67,6 +87,7 @@ def run_hardware():
     import serial  # imported here so --mock works on machines without pyserial
 
     gps_state = GpsState()
+    health = HealthReader()
     ser = None
     last_beat = 0.0
     print(f"Collector started (GPS {config.GPS_PORT}, Wi-Fi {config.WIFI_IFACE}). Ctrl+C to stop.")
@@ -78,7 +99,7 @@ def run_hardware():
             except (serial.SerialException, OSError) as exc:
                 gps_state = GpsState()
                 publish_status("hardware", False, gps_state, wifi.read_link(config.WIFI_IFACE),
-                               db.active_session_id())
+                               db.active_session_id(), health.get())
                 print(f"GPS not available ({exc}); retrying in 3 s")
                 time.sleep(3)
                 continue
@@ -99,7 +120,7 @@ def run_hardware():
             if new_epoch and record_if_active(session_id, gps_state, link):
                 sig = link["signal_dbm"] if link else None
                 print(f"session {session_id} | {gps_state.lat:.6f}, {gps_state.lon:.6f} | {sig} dBm")
-            publish_status("hardware", True, gps_state, link, session_id)
+            publish_status("hardware", True, gps_state, link, session_id, health.get())
             last_beat = now
 
     if ser is not None:
@@ -131,7 +152,7 @@ def run_mock(interval_s=1.0, max_radius_m=180.0):
     print("Mock collector started (no hardware). Ctrl+C to stop.")
     while _running:
         heading += rng.uniform(-0.6, 0.6)
-        step = rng.uniform(2, 6)
+        step = 0.0 if db.active_stop() else rng.uniform(2, 6)
         nx, ny = x + step * math.cos(heading), y + step * math.sin(heading)
         if math.hypot(nx, ny) > max_radius_m:
             heading += math.pi
@@ -154,7 +175,9 @@ def run_mock(interval_s=1.0, max_radius_m=180.0):
 
         if record_if_active(session_id, gps_state, link):
             print(f"session {session_id} | {lat:.6f}, {lon:.6f} | {link['signal_dbm']} dBm (mock)")
-        publish_status("mock", True, gps_state, link, session_id)
+        mock_health = {"temp_c": round(rng.uniform(48, 56), 1),
+                       "flags": power.parse_throttled("throttled=0x0")}
+        publish_status("mock", True, gps_state, link, session_id, mock_health)
         time.sleep(interval_s)
 
 

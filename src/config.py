@@ -51,6 +51,10 @@ DEFAULT_REF_LON = _env_float("RF_DEFAULT_REF_LON", 32.837)
 DEFAULT_FREQ_MHZ = _env_float("RF_DEFAULT_FREQ_MHZ", 2437)
 DEFAULT_TX_POWER_DBM = _env_float("RF_DEFAULT_TX_POWER_DBM", 20)
 
+# Quality filter for the model analysis: points with a weak GPS position are left out.
+MAX_HDOP = _env_float("RF_MAX_HDOP", 2.5)
+MIN_SATELLITES = _env_int("RF_MIN_SATELLITES", 4)
+
 WEAK_SIGNAL_THRESHOLD_DBM = -80
 
 # A collector heartbeat older than this is shown as "offline".

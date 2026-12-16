@@ -3,9 +3,10 @@
 Every model predicts the received signal (dBm) from the distance to the
 reference point (the Wi-Fi source). Three kinds of predictor are compared:
 
-* Okumura-Hata - a fixed empirical formula, not tuned to the data. It was
-  fitted for 150-1500 MHz and 1-20 km, so at Wi-Fi frequencies and a few
-  hundred metres it is an extrapolation.
+* Fixed formulas, not tuned to the data: Okumura-Hata (fitted for
+  150-1500 MHz and 1-20 km, so at Wi-Fi frequencies and a few hundred metres
+  it is an extrapolation), its extension COST-231 Hata (up to 2 GHz) and
+  free-space path loss (FSPL, the physical best case with no obstacles).
 * Log-distance - the same physics, but its two parameters (signal at 1 m and
   path-loss slope) are fitted to the measurements. This is the fair baseline:
   an ML model should beat a calibrated physical model, not just an
@@ -61,6 +62,37 @@ def okumura_hata_path_loss(distance_km, frequency_mhz, tx_height_m=30, rx_height
             + (44.9 - 6.55 * math.log10(tx_height_m)) * math.log10(distance_km))
 
 
+def cost231_hata_path_loss(distance_km, frequency_mhz, tx_height_m=30, rx_height_m=1.5, c_m=0):
+    """COST-231 Hata path loss in dB (extension of Okumura-Hata to 1500-2000 MHz).
+
+    c_m = 0 for medium cities and suburbs, 3 for metropolitan centres.
+    """
+    distance_km = max(distance_km, 0.001)
+    log_f = math.log10(frequency_mhz)
+    a_hre = (1.1 * log_f - 0.7) * rx_height_m - (1.56 * log_f - 0.8)
+    return (46.3 + 33.9 * log_f - 13.82 * math.log10(tx_height_m) - a_hre
+            + (44.9 - 6.55 * math.log10(tx_height_m)) * math.log10(distance_km) + c_m)
+
+
+def free_space_path_loss(distance_km, frequency_mhz):
+    """Free-space path loss in dB: the loss with nothing in the way (Friis)."""
+    distance_m = max(distance_km * 1000, 1.0)
+    return 20 * math.log10(distance_m) + 20 * math.log10(frequency_mhz) - 27.55
+
+
+FIXED_MODELS = {
+    "okumura_hata": okumura_hata_path_loss,
+    "cost231_hata": cost231_hata_path_loss,
+    "fspl": free_space_path_loss,
+}
+
+
+def fixed_predictions(x, frequency_mhz, tx_power_dbm):
+    """Received power predicted by each fixed formula for distances x (km)."""
+    return {name: np.array([tx_power_dbm - loss(d, frequency_mhz) for d in x.ravel()])
+            for name, loss in FIXED_MODELS.items()}
+
+
 def haversine_distance(lat1, lon1, lat2, lon2):
     """Great-circle distance in km."""
     r = 6371
@@ -110,6 +142,19 @@ def usable_rows(measurements):
     ]
 
 
+def quality_filter(measurements, max_hdop=None, min_satellites=None):
+    """Drop points whose GPS position is weak. Returns (kept, number_excluded).
+
+    Points that do not report HDOP or satellites (older data) are kept.
+    """
+    max_hdop = config.MAX_HDOP if max_hdop is None else max_hdop
+    min_satellites = config.MIN_SATELLITES if min_satellites is None else min_satellites
+    kept = [m for m in measurements
+            if (m.get("hdop") is None or m["hdop"] <= max_hdop)
+            and (m.get("satellites") is None or m["satellites"] >= min_satellites)]
+    return kept, len(measurements) - len(kept)
+
+
 def build_features(rows, reference_lat, reference_lon):
     x = np.array([[haversine_distance(reference_lat, reference_lon, lat, lon)] for lat, lon, _ in rows])
     y = np.array([float(sig) for _, _, sig in rows])
@@ -145,10 +190,10 @@ def _pct_better(reference, value):
     return round((reference - value) / reference * 100, 1) if reference else 0.0
 
 
-def _evaluate(x, y, okumura, cv, groups=None):
+def _evaluate(x, y, fixed, cv, groups=None):
     preds = {name: cross_val_predict(model, x, y, cv=cv, groups=groups)
              for name, model in make_models().items()}
-    preds["okumura_hata"] = okumura
+    preds.update(fixed)
     rmse = {name: _rmse(y, p) for name, p in preds.items()}
     best = min(ML_MODELS, key=lambda n: rmse[n])
     return preds, {
@@ -177,10 +222,11 @@ def compare_models(rows, reference_lat, reference_lon,
 
     x, y = build_features(rows, reference_lat, reference_lon)
     k = min(MAX_FOLDS, len(y) // 2)
-    okumura = np.array([tx_power_dbm - okumura_hata_path_loss(d, frequency_mhz) for d in x.ravel()])
+    fixed = fixed_predictions(x, frequency_mhz, tx_power_dbm)
+    okumura = fixed["okumura_hata"]
 
-    preds, random_cv = _evaluate(x, y, okumura, KFold(n_splits=k, shuffle=True, random_state=42))
-    _, spatial_cv = _evaluate(x, y, okumura, GroupKFold(n_splits=k), groups=spatial_groups(rows, k))
+    preds, random_cv = _evaluate(x, y, fixed, KFold(n_splits=k, shuffle=True, random_state=42))
+    _, spatial_cv = _evaluate(x, y, fixed, GroupKFold(n_splits=k), groups=spatial_groups(rows, k))
 
     log_fit = LogDistanceRegressor().fit(x, y)
     best = random_cv["best_model"]
@@ -219,6 +265,7 @@ def compare_models(rows, reference_lat, reference_lon,
         "ml_rmse_db": random_cv["model_rmse"][best],
         "okumura_rmse_db": random_cv["model_rmse"]["okumura_hata"],
         "okumura_bias_db": round(float(np.mean(okumura - y)), 2),
+        "fixed_bias_db": {name: round(float(np.mean(p - y)), 2) for name, p in fixed.items()},
         "improvement_pct": random_cv["improvement_vs_okumura_pct"],
         "points": points,
         "okumura_curve": curve,
@@ -261,7 +308,7 @@ def learning_curve(rows, reference_lat, reference_lon,
                     pred = model.fit(x[subset], y[subset]).predict(x[test])
                     sq_err[name][s].extend(((y[test] - pred) ** 2).tolist())
 
-    okumura = np.array([tx_power_dbm - okumura_hata_path_loss(d, frequency_mhz) for d in x.ravel()])
+    fixed = fixed_predictions(x, frequency_mhz, tx_power_dbm)
     return {
         "evaluation": "spatial",
         "folds": k,
@@ -269,8 +316,107 @@ def learning_curve(rows, reference_lat, reference_lon,
         "sizes": sizes,
         "rmse": {name: [round(float(np.sqrt(np.mean(sq_err[name][s]))), 2) for s in sizes]
                  for name in names},
-        "okumura_rmse": _rmse(y, okumura),
+        "okumura_rmse": _rmse(y, fixed["okumura_hata"]),
+        "fixed_rmse": {name: _rmse(y, p) for name, p in fixed.items()},
         "data_points_used": len(rows),
+    }
+
+
+# --- measurement repeatability (noise floor) -------------------------------------------
+
+def repeatability(measurements, reference_lat, reference_lon):
+    """Spread of the signal while standing still at labelled stops.
+
+    The pooled standard deviation is the measurement noise floor: no model
+    can predict a single reading more accurately than this.
+    """
+    stops = {}
+    for m in measurements:
+        if m.get("stop_label") and m["signal_dbm"] is not None and m["latitude"] is not None:
+            stops.setdefault(m["stop_label"], []).append(m)
+    result, num, den = [], 0.0, 0
+    for label, items in stops.items():
+        sig = np.array([float(m["signal_dbm"]) for m in items])
+        dist = np.mean([haversine_distance(reference_lat, reference_lon, m["latitude"], m["longitude"])
+                        for m in items]) * 1000
+        std = float(np.std(sig, ddof=1)) if len(sig) > 1 else 0.0
+        if len(sig) > 1:
+            num += (len(sig) - 1) * std ** 2
+            den += len(sig) - 1
+        result.append({
+            "label": label, "points": len(sig), "distance_m": round(float(dist), 1),
+            "mean_dbm": round(float(sig.mean()), 1), "std_db": round(std, 2),
+            "min_dbm": int(sig.min()), "max_dbm": int(sig.max()),
+        })
+    return {
+        "stops": result,
+        "pooled_std_db": round(math.sqrt(num / den), 2) if den else None,
+        "points": sum(s["points"] for s in result),
+    }
+
+
+# --- does a model trained on one session work on another? -----------------------------
+
+def transfer(train_rows, train_ref, test_rows, test_ref,
+             frequency_mhz=config.DEFAULT_FREQ_MHZ, tx_power_dbm=config.DEFAULT_TX_POWER_DBM):
+    """Train on one session, test on another (each with its own reference point)."""
+    for rows in (train_rows, test_rows):
+        if len(rows) < MIN_POINTS_FOR_MODEL:
+            raise ValueError(f"Each session needs at least {MIN_POINTS_FOR_MODEL} points.")
+    x_tr, y_tr = build_features(train_rows, *train_ref)
+    x_te, y_te = build_features(test_rows, *test_ref)
+    rmse = {}
+    for name, model in make_models().items():
+        rmse[name] = _rmse(y_te, model.fit(x_tr, y_tr).predict(x_te))
+    for name, pred in fixed_predictions(x_te, frequency_mhz, tx_power_dbm).items():
+        rmse[name] = _rmse(y_te, pred)
+    best = min(ML_MODELS, key=lambda n: rmse[n])
+    return {
+        "train_points": len(train_rows), "test_points": len(test_rows),
+        "model_rmse": rmse, "best_model": best,
+        "improvement_vs_log_distance_pct": _pct_better(rmse["log_distance"], rmse[best]),
+    }
+
+
+# --- predicted coverage map ----------------------------------------------------------
+
+def predict_grid(rows, reference_lat, reference_lon, model_name="log_distance",
+                 frequency_mhz=config.DEFAULT_FREQ_MHZ, tx_power_dbm=config.DEFAULT_TX_POWER_DBM,
+                 max_cells_per_side=50):
+    """Predicted signal on a grid around the measurements.
+
+    With distance as the only feature the prediction depends on distance
+    alone, so the map shows rings around the reference point.
+    """
+    if len(rows) < MIN_POINTS_FOR_MODEL:
+        raise ValueError(f"Not enough data yet: need at least {MIN_POINTS_FOR_MODEL} points.")
+    lats = [r[0] for r in rows] + [reference_lat]
+    lons = [r[1] for r in rows] + [reference_lon]
+    pad_lat = (max(lats) - min(lats)) * 0.2 + 1e-4
+    pad_lon = (max(lons) - min(lons)) * 0.2 + 1e-4
+    lat0, lat1 = min(lats) - pad_lat, max(lats) + pad_lat
+    lon0, lon1 = min(lons) - pad_lon, max(lons) + pad_lon
+    m_per_lon = 111_320 * math.cos(math.radians((lat0 + lat1) / 2))
+    span_m = max((lat1 - lat0) * 111_320, (lon1 - lon0) * m_per_lon)
+    cell_m = max(5.0, math.ceil(span_m / max_cells_per_side))
+    dlat, dlon = cell_m / 111_320, cell_m / m_per_lon
+    centres = [(la, lo) for la in np.arange(lat0 + dlat / 2, lat1, dlat)
+               for lo in np.arange(lon0 + dlon / 2, lon1, dlon)]
+    x_grid = np.array([[haversine_distance(reference_lat, reference_lon, la, lo)] for la, lo in centres])
+    if model_name in FIXED_MODELS:
+        pred = fixed_predictions(x_grid, frequency_mhz, tx_power_dbm)[model_name]
+    else:
+        models = make_models()
+        if model_name not in models:
+            raise KeyError(model_name)
+        x, y = build_features(rows, reference_lat, reference_lon)
+        pred = models[model_name].fit(x, y).predict(x_grid)
+    return {
+        "model": model_name,
+        "cell_m": cell_m,
+        "cell_deg": [round(dlat, 8), round(dlon, 8)],
+        "cells": [[round(float(la), 7), round(float(lo), 7), round(float(v), 1)]
+                  for (la, lo), v in zip(centres, pred, strict=True)],
     }
 
 

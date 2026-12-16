@@ -90,6 +90,53 @@ function renderCollector(s) {
   }
 }
 
+function renderPower(c) {
+  const health = c && c.power;
+  const warn = $('pi-warning');
+  warn.classList.add('hidden');
+  warn.classList.remove('bad-box');
+  if (!health) { setText('pi-power', '—'); setText('pi-temp', '—'); return; }
+  setText('pi-temp', health.temp_c != null ? `${health.temp_c} °C` : '—');
+  $('pi-temp').style.color = health.temp_c >= 80 ? '#e5484d' : (health.temp_c >= 70 ? '#e6b800' : '');
+  const f = health.flags;
+  const pw = $('pi-power');
+  if (!f) { pw.textContent = 'unknown'; pw.style.color = ''; return; }
+  if (f.undervoltage_now || f.throttled_now) {
+    pw.textContent = f.undervoltage_now ? 'Under-voltage!' : 'Throttled';
+    pw.style.color = '#e5484d';
+    warn.textContent = 'The power bank cannot supply enough current. The Pi is slowing down and may reboot. Use a 3 A power bank and a short, thick USB-C cable.';
+    warn.classList.add('bad-box');
+    warn.classList.remove('hidden');
+  } else if (f.undervoltage_since_boot) {
+    pw.textContent = 'OK (dipped earlier)';
+    pw.style.color = '#e6b800';
+    warn.textContent = 'The supply voltage dropped at least once since the Pi started. Watch it, or switch to a stronger power bank.';
+    warn.classList.remove('hidden');
+  } else {
+    pw.textContent = 'OK';
+    pw.style.color = '#33c17a';
+  }
+  if (f.temp_limit_now) {
+    warn.textContent = 'The Pi is too hot and is slowing down. Keep it out of direct sun.';
+    warn.classList.remove('hidden');
+  }
+}
+
+let holdStartCount = null;
+
+function renderStop(s) {
+  const stop = s.collector && s.collector.active_stop;
+  $('hold-idle').classList.toggle('hidden', Boolean(stop));
+  $('hold-active').classList.toggle('hidden', !stop);
+  if (stop && activeSession) {
+    if (holdStartCount === null) holdStartCount = activeSession.point_count;
+    setText('hold-name', stop);
+    setText('hold-count', Math.max(0, activeSession.point_count - holdStartCount));
+  } else {
+    holdStartCount = null;
+  }
+}
+
 function renderSession(s) {
   activeSession = s.active_session;
   const recording = Boolean(activeSession);
@@ -133,6 +180,8 @@ async function poll() {
     const s = await RF.getJson('/api/status');
     renderCollector(s);
     renderSession(s);
+    renderPower(s.collector);
+    renderStop(s);
     await renderTrack();
   } catch (e) {
     $('collector-dot').className = 'dot stale';
@@ -159,9 +208,11 @@ async function act(fn) {
 $('start-btn').addEventListener('click', () => act(async () => {
   const result = await RF.control('POST', '/api/sessions/start', {
     name: $('session-name').value.trim(),
+    notes: $('session-notes').value.trim(),
     reference_here: $('ref-here').checked,
   });
   $('session-name').value = '';
+  $('session-notes').value = '';
   if (result.warning) setTimeout(() => showError(result.warning), 0);
 }));
 
@@ -173,6 +224,16 @@ $('stop-btn').addEventListener('click', () => act(async () => {
 $('ref-now-btn').addEventListener('click', () => act(async () => {
   if (!activeSession) return;
   await RF.control('POST', `/api/sessions/${activeSession.id}/reference`, { here: true });
+}));
+
+$('hold-btn').addEventListener('click', () => act(async () => {
+  holdStartCount = null;
+  await RF.control('POST', '/api/stops/start', { label: $('stop-label').value.trim() });
+  $('stop-label').value = '';
+}));
+
+$('release-btn').addEventListener('click', () => act(async () => {
+  await RF.control('POST', '/api/stops/end');
 }));
 
 $('forget-pin').addEventListener('click', () => {

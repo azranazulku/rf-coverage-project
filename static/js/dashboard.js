@@ -86,7 +86,10 @@ function applySessionSelection() {
   } else {
     info.textContent = 'Every session together.';
   }
+  $('session-notes').textContent = session && session.notes ? `Notes: ${session.notes}` : '';
+  $('notes-btn').classList.toggle('hidden', !session);
   $('save-ref-btn').classList.add('hidden');
+  fillTransferSelects();
   $('export-csv').href = `/api/export?format=csv&session=${sessionQuery()}`;
   $('export-geojson').href = `/api/export?format=geojson&session=${sessionQuery()}`;
 }
@@ -97,6 +100,7 @@ $('session-select').addEventListener('change', () => {
   state.playback = false;
   stopPlay();
   $('compare-result').classList.add('hidden');
+  if (gridLayer) { map.removeLayer(gridLayer); gridLayer = null; $('grid-btn').textContent = 'Show'; }
   refresh();
 });
 
@@ -264,10 +268,16 @@ const MODEL_COLORS = {
   gradient_boosting: '#d28e05',
   log_distance: '#e24d8b',
   okumura_hata: '#8b909c',
+  cost231_hata: '#9887ef',
+  fspl: '#5d6270',
 };
-const MODEL_ORDER = ['random_forest', 'linear_regression', 'knn', 'gradient_boosting', 'log_distance', 'okumura_hata'];
-const BASELINES = ['log_distance', 'okumura_hata'];
+const MODEL_ORDER = ['random_forest', 'linear_regression', 'knn', 'gradient_boosting', 'log_distance',
+  'okumura_hata', 'cost231_hata', 'fspl'];
+const BASELINES = ['log_distance', 'okumura_hata', 'cost231_hata', 'fspl'];
 let lastParams = null;
+let lastCompare = null;
+let lastCurve = null;
+let gridLayer = null;
 
 const signed = v => `${v > 0 ? '+' : ''}${v}%`;
 
@@ -326,7 +336,7 @@ function drawCompareChart(result) {
 function drawLearningCurve(c) {
   const w = 270, h = 190, padL = 30, padR = 10, padT = 24, padB = 26;
   const names = MODEL_ORDER.filter(n => n in c.rmse);
-  const all = names.flatMap(n => c.rmse[n]).concat([c.okumura_rmse]);
+  const all = names.flatMap(n => c.rmse[n]).concat(['okumura_hata', 'cost231_hata'].filter(n => c.fixed_rmse && n in c.fixed_rmse).map(n => c.fixed_rmse[n]));
   const lo = Math.floor(Math.min(...all)), hi = Math.ceil(Math.max(...all));
   const step = (w - padL - padR) / Math.max(1, c.sizes.length - 1);
   const x = i => padL + i * step;
@@ -340,7 +350,8 @@ function drawLearningCurve(c) {
     const dots = v.map((val, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(val).toFixed(1)}" r="4" fill="${MODEL_COLORS[n]}" stroke="#161a22" stroke-width="2"><title>${RF.modelLabel(n)}: ${val} dB with ${c.sizes[i]} training points</title></circle>`).join('');
     return `<path d="${d}" fill="none" stroke="${MODEL_COLORS[n]}" stroke-width="2"/>${dots}`;
   }).join('');
-  const ok = `<line x1="${padL}" x2="${w - padR}" y1="${y(c.okumura_rmse)}" y2="${y(c.okumura_rmse)}" stroke="${MODEL_COLORS.okumura_hata}" stroke-width="2" stroke-dasharray="4 3"><title>Okumura-Hata: ${c.okumura_rmse} dB (needs no training data)</title></line>`;
+  const fixedShown = ['okumura_hata', 'cost231_hata'].filter(n => c.fixed_rmse && n in c.fixed_rmse);
+  const ok = fixedShown.map(n => `<line x1="${padL}" x2="${w - padR}" y1="${y(c.fixed_rmse[n])}" y2="${y(c.fixed_rmse[n])}" stroke="${MODEL_COLORS[n]}" stroke-width="2" stroke-dasharray="4 3"><title>${RF.modelLabel(n)}: ${c.fixed_rmse[n]} dB (needs no training data)</title></line>`).join('');
   $('curve-chart').innerHTML = `
     <div style="font-size:11px;font-weight:600;margin-bottom:4px;">Test error vs. number of training points</div>
     <svg width="${w}" height="${h}" style="display:block;margin:0 auto;">
@@ -350,9 +361,9 @@ function drawLearningCurve(c) {
       ${ok}${lines}
     </svg>
     <div style="display:flex;gap:4px 10px;flex-wrap:wrap;justify-content:center;font-size:10px;color:var(--muted);margin-top:4px;">
-      ${names.concat(['okumura_hata']).map(n => `<span><span class="swatch-line" style="background:${MODEL_COLORS[n]};"></span>${RF.modelLabel(n)}</span>`).join('')}
+      ${names.concat(['okumura_hata', 'cost231_hata']).map(n => `<span><span class="swatch-line" style="background:${MODEL_COLORS[n]};"></span>${RF.modelLabel(n)}</span>`).join('')}
     </div>
-    <div class="hint">Spatial CV, ${c.folds} held-out areas, ${c.repeats} random subsets per size. Where a line flattens, more points stop helping.</div>`;
+    <div class="hint">Spatial CV, ${c.folds} held-out areas, ${c.repeats} random subsets per size. Where a line flattens, more points stop helping. Dashed: fixed formulas (FSPL left out, its error is off the scale).</div>`;
 }
 
 $('compare-btn').addEventListener('click', async () => {
@@ -360,6 +371,7 @@ $('compare-btn').addEventListener('click', async () => {
   err.classList.add('hidden');
   $('compare-result').classList.add('hidden');
   $('curve-chart').innerHTML = '';
+  if (gridLayer) { map.removeLayer(gridLayer); gridLayer = null; $('grid-btn').textContent = 'Show'; }
   $('curve-error').classList.add('hidden');
   const params = new URLSearchParams({ session: sessionQuery() });
   for (const [key, id] of [['lat', 'ref-lat'], ['lon', 'ref-lon'], ['freq', 'ref-freq'], ['tx', 'ref-tx']]) {
@@ -373,6 +385,13 @@ $('compare-btn').addEventListener('click', async () => {
   try {
     const data = await RF.getJson(`/api/compare?${params}`);
     lastParams = params;
+    lastCompare = data;
+    lastCurve = null;
+    const ex = $('excluded-hint');
+    ex.textContent = data.excluded_low_quality
+      ? `${data.excluded_low_quality} points with a weak GPS position were left out (HDOP above 2.5 or fewer than 4 satellites).`
+      : '';
+    ex.classList.toggle('hidden', !data.excluded_low_quality);
     const rnd = data.evaluation.random, spa = data.evaluation.spatial;
     renderRmseTable(data);
     setSigned('imp-ok', rnd.improvement_vs_okumura_pct, spa.improvement_vs_okumura_pct);
@@ -400,13 +419,186 @@ $('curve-btn').addEventListener('click', async () => {
   wait.classList.remove('hidden');
   err.classList.add('hidden');
   try {
-    drawLearningCurve(await RF.getJson(`/api/learning-curve?${lastParams}`));
+    lastCurve = await RF.getJson(`/api/learning-curve?${lastParams}`);
+    drawLearningCurve(lastCurve);
   } catch (e) {
     err.textContent = e.message || 'Learning curve failed.';
     err.classList.remove('hidden');
   } finally {
     btn.disabled = false;
     wait.classList.add('hidden');
+  }
+});
+
+// --- predicted coverage map ------------------------------------------------------------
+
+$('grid-btn').addEventListener('click', async () => {
+  const err = $('grid-error');
+  err.classList.add('hidden');
+  if (gridLayer) {
+    map.removeLayer(gridLayer);
+    gridLayer = null;
+    $('grid-btn').textContent = 'Show';
+    return;
+  }
+  if (!lastParams) return;
+  const params = new URLSearchParams(lastParams);
+  params.set('model', $('grid-model').value);
+  $('grid-btn').disabled = true;
+  try {
+    const g = await RF.getJson(`/api/predict-grid?${params}`);
+    const renderer = L.canvas({ padding: 0.2 });
+    const [dlat, dlon] = g.cell_deg;
+    gridLayer = L.layerGroup(g.cells.map(([la, lo, v]) => L.rectangle(
+      [[la - dlat / 2, lo - dlon / 2], [la + dlat / 2, lo + dlon / 2]],
+      { renderer, stroke: false, fillColor: RF.signalColor(v), fillOpacity: 0.35, interactive: false },
+    ))).addTo(map);
+    $('grid-btn').textContent = 'Hide';
+  } catch (e) {
+    err.textContent = e.message || 'Prediction failed.';
+    err.classList.remove('hidden');
+  } finally {
+    $('grid-btn').disabled = false;
+  }
+});
+
+// --- downloads ---------------------------------------------------------------------------
+
+function download(filename, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const fileTag = () => `rf_${sessionQuery() === 'all' ? 'all' : 'session' + sessionQuery()}`;
+
+$('dl-csv').addEventListener('click', () => {
+  if (!lastCompare) return;
+  const r = lastCompare.evaluation.random, sp = lastCompare.evaluation.spatial;
+  const lines = ['model,rmse_random_db,rmse_spatial_db,mae_random_db,mae_spatial_db'];
+  for (const n of MODEL_ORDER.filter(n => n in r.model_rmse)) {
+    lines.push([n, r.model_rmse[n], sp.model_rmse[n], r.model_mae[n], sp.model_mae[n]].join(','));
+  }
+  download(`${fileTag()}_model_comparison.csv`, lines.join('\n') + '\n', 'text/csv');
+});
+
+$('dl-json').addEventListener('click', () => {
+  if (!lastCompare) return;
+  const { points, okumura_curve, ...summary } = lastCompare;
+  const out = { session: sessionQuery(), comparison: summary, learning_curve: lastCurve, prediction_points: points, curves: okumura_curve };
+  download(`${fileTag()}_results.json`, JSON.stringify(out, null, 2), 'application/json');
+});
+
+function svgFrom(containerId) {
+  const svg = document.querySelector(`#${containerId} svg`);
+  if (!svg) return null;
+  const copy = svg.cloneNode(true);
+  copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+  bg.setAttribute('width', '100%');
+  bg.setAttribute('height', '100%');
+  bg.setAttribute('fill', '#0f1115');
+  copy.insertBefore(bg, copy.firstChild);
+  return copy.outerHTML;
+}
+
+$('dl-chart').addEventListener('click', () => {
+  const svg = svgFrom('compare-chart');
+  if (svg) download(`${fileTag()}_signal_vs_distance.svg`, svg, 'image/svg+xml');
+});
+
+$('dl-curve').addEventListener('click', () => {
+  const svg = svgFrom('curve-chart');
+  if (svg) download(`${fileTag()}_learning_curve.svg`, svg, 'image/svg+xml');
+});
+
+// --- repeatability ------------------------------------------------------------------------
+
+$('rep-btn').addEventListener('click', async () => {
+  const err = $('rep-error'), out = $('rep-result');
+  err.classList.add('hidden');
+  out.innerHTML = '';
+  try {
+    const r = await RF.getJson(`/api/repeatability?session=${sessionQuery()}`);
+    if (!r.stops.length) {
+      out.innerHTML = '<div class="hint">No static stops in this session yet. Use "Hold here" on the phone while recording.</div>';
+      return;
+    }
+    out.innerHTML = `<table class="rmse-table">
+        <tr><th>Stop</th><th>Points</th><th>Dist. m</th><th>Mean dBm</th><th>Std dB</th></tr>
+        ${r.stops.map(st => `<tr><td>${RF.escapeHtml(st.label)}</td><td>${st.points}</td><td>${st.distance_m}</td><td>${st.mean_dbm}</td><td>${st.std_db}</td></tr>`).join('')}
+      </table>
+      <div class="metric-row" style="margin-top:8px;"><span>Noise floor (pooled std)</span><b>${r.pooled_std_db ?? '—'} dB</b></div>
+      <div class="hint">Compare this with the model RMSE: a model within about this value of it is already as good as the measurement allows.</div>`;
+  } catch (e) {
+    err.textContent = e.message || 'Analysis failed.';
+    err.classList.remove('hidden');
+  }
+});
+
+// --- cross-session test -------------------------------------------------------------------
+
+function fillTransferSelects() {
+  for (const id of ['tr-train', 'tr-test']) {
+    const sel = $(id);
+    const keep = sel.value;
+    sel.innerHTML = '';
+    for (const s of state.sessions) {
+      const opt = document.createElement('option');
+      opt.value = String(s.id);
+      opt.textContent = `#${s.id} ${s.name}`;
+      sel.appendChild(opt);
+    }
+    if (keep) sel.value = keep;
+  }
+  if (state.sessions.length > 1 && $('tr-train').value === $('tr-test').value) {
+    $('tr-test').value = String(state.sessions[1].id);
+  }
+}
+
+$('tr-btn').addEventListener('click', async () => {
+  const err = $('tr-error'), out = $('tr-result');
+  err.classList.add('hidden');
+  out.innerHTML = '';
+  const params = new URLSearchParams({ train: $('tr-train').value, test: $('tr-test').value });
+  for (const [key, id] of [['freq', 'ref-freq'], ['tx', 'ref-tx']]) {
+    const v = $(id).value.trim();
+    if (v !== '') params.set(key, v);
+  }
+  $('tr-btn').disabled = true;
+  try {
+    const r = await RF.getJson(`/api/transfer?${params}`);
+    const names = MODEL_ORDER.filter(n => n in r.model_rmse).sort((a, b) => r.model_rmse[a] - r.model_rmse[b]);
+    out.innerHTML = `<table class="rmse-table">
+        <tr><th>Model</th><th>RMSE dB</th></tr>
+        ${names.map(n => `<tr class="${BASELINES.includes(n) ? 'baseline' : ''}"><td><span class="swatch-line" style="background:${MODEL_COLORS[n]};"></span>${RF.modelLabel(n)}</td><td class="${n === r.best_model ? 'best' : ''}">${r.model_rmse[n].toFixed(2)}${n === r.best_model ? ' ★' : ''}</td></tr>`).join('')}
+      </table>
+      <div class="hint">Trained on ${r.train_points} points, tested on ${r.test_points}. Best ML vs fitted log-distance: ${signed(r.improvement_vs_log_distance_pct)}.</div>`;
+  } catch (e) {
+    err.textContent = e.message || 'Test failed.';
+    err.classList.remove('hidden');
+  } finally {
+    $('tr-btn').disabled = false;
+  }
+});
+
+// --- session notes --------------------------------------------------------------------------
+
+$('notes-btn').addEventListener('click', async () => {
+  const session = state.sessions.find(s => s.id === state.sessionId);
+  if (!session) return;
+  const notes = prompt('Session notes (weather, place, phone, hotspot band):', session.notes || '');
+  if (notes === null) return;
+  try {
+    await RF.control('POST', `/api/sessions/${session.id}/notes`, { notes });
+    await loadSessions(false);
+  } catch (e) {
+    if (e.message !== 'Cancelled') alert(e.message);
   }
 });
 

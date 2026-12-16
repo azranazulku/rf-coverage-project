@@ -86,6 +86,8 @@
         <div class="section-title">Session</div>
         <select id="session-select" class="input"></select>
         <div class="hint" id="session-info"></div>
+        <div class="hint" id="session-notes"></div>
+        <button class="ghost-btn hidden" id="notes-btn" type="button" style="margin-top:6px;width:100%;">Edit notes</button>
       </div>
 
       <div>
@@ -146,6 +148,7 @@
           <table class="rmse-table" id="rmse-table"></table>
           <div class="hint">RMSE in dB, lower is better. ★ = best ML model in that column.
             Spatial CV holds out whole areas, so it is the harder, more honest test.</div>
+          <div class="hint hidden" id="excluded-hint"></div>
           <div class="metric-row" style="margin-top:8px;"><span>Best ML vs Okumura-Hata</span><b id="imp-ok">—</b></div>
           <div class="metric-row"><span>Best ML vs fitted log-distance</span><b id="imp-ld">—</b></div>
           <div class="metric-row"><span>Okumura-Hata bias</span><b id="bias-ok">—</b></div>
@@ -155,7 +158,52 @@
           <div class="hint hidden" id="curve-wait">Training models on growing subsets, this can take up to a minute on the Pi…</div>
           <div class="error hidden" id="curve-error"></div>
           <div id="curve-chart" style="margin-top:10px;"></div>
+
+          <div class="section-title" style="margin-top:14px;">Predicted coverage map</div>
+          <div class="field-row">
+            <div class="field"><select id="grid-model" class="input">
+              <option value="log_distance">Log-distance (fitted)</option>
+              <option value="random_forest">Random Forest</option>
+              <option value="gradient_boosting">Gradient Boosting</option>
+              <option value="knn">k-NN</option>
+              <option value="linear_regression">Linear Regression</option>
+              <option value="okumura_hata">Okumura-Hata</option>
+            </select></div>
+            <button class="ghost-btn" id="grid-btn" type="button" style="flex:0 0 auto;">Show</button>
+          </div>
+          <div class="hint">Colours use the same scale as the points. With distance as the only input the prediction is a set of rings around the source.</div>
+          <div class="error hidden" id="grid-error"></div>
+
+          <div class="section-title" style="margin-top:14px;">Download results</div>
+          <div class="btn-row">
+            <button class="ghost-btn" id="dl-csv" type="button">Table CSV</button>
+            <button class="ghost-btn" id="dl-json" type="button">All JSON</button>
+          </div>
+          <div class="btn-row" style="margin-top:6px;">
+            <button class="ghost-btn" id="dl-chart" type="button">Chart SVG</button>
+            <button class="ghost-btn" id="dl-curve" type="button">Curve SVG</button>
+          </div>
         </div>
+      </div>
+
+      <div>
+        <div class="section-title">Measurement repeatability</div>
+        <button class="ghost-btn" id="rep-btn" type="button" style="width:100%;padding:8px;">Analyse static stops</button>
+        <div class="hint">Uses the points recorded with "Hold here" on the phone. The pooled spread is the noise floor: no model can beat it.</div>
+        <div class="error hidden" id="rep-error"></div>
+        <div id="rep-result" style="margin-top:8px;"></div>
+      </div>
+
+      <div>
+        <div class="section-title">Cross-session test</div>
+        <div class="field-row">
+          <div class="field"><label for="tr-train">Train on</label><select id="tr-train" class="input"></select></div>
+          <div class="field"><label for="tr-test">Test on</label><select id="tr-test" class="input"></select></div>
+        </div>
+        <button class="ghost-btn" id="tr-btn" type="button" style="width:100%;padding:8px;">Run</button>
+        <div class="hint">Does a model learned in one place or day work in another? Each session uses its own reference point.</div>
+        <div class="error hidden" id="tr-error"></div>
+        <div id="tr-result" style="margin-top:8px;"></div>
       </div>
 
       <div>

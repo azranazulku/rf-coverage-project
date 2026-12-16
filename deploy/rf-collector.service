@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=@USER@
-SupplementaryGroups=dialout
+SupplementaryGroups=dialout video
 WorkingDirectory=@PROJECT_DIR@
 EnvironmentFile=@PROJECT_DIR@/.env
 Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1

@@ -104,3 +104,43 @@ def test_learning_curve_endpoint(client):
     resp = client.get(f"/api/learning-curve?session={sid}")
     assert resp.status_code == 200
     assert resp.get_json()["evaluation"] == "spatial"
+
+
+def test_stops_and_repeatability(client):
+    assert client.post("/api/stops/start", json={"label": "10 m"}, headers=PIN).status_code == 409
+    sid = client.post("/api/sessions/start", json={"name": "rep", "notes": "sunny, park"},
+                      headers=PIN).get_json()["id"]
+    assert db.get_session(sid)["notes"] == "sunny, park"
+    started = client.post("/api/stops/start", json={"label": "10 m"}, headers=PIN)
+    assert started.get_json()["active_stop"] == "10 m"
+    for sig in (-50, -52, -51):
+        db.insert_measurement(sid, 39.9251, 32.837, sig, stop_label=db.active_stop())
+    assert client.post("/api/stops/end", headers=PIN).status_code == 200
+    assert client.post("/api/stops/end", headers=PIN).status_code == 409
+    rep = client.get(f"/api/repeatability?session={sid}").get_json()
+    assert rep["stops"][0]["label"] == "10 m" and rep["stops"][0]["points"] == 3
+    notes = client.post(f"/api/sessions/{sid}/notes", json={"notes": "windy"}, headers=PIN)
+    assert notes.get_json()["notes"] == "windy"
+
+
+def test_transfer_and_grid_endpoints(client):
+    ids = []
+    for name in ("a", "b"):
+        sid = db.create_session(name, 39.925, 32.837)
+        for i in range(15):
+            db.insert_measurement(sid, 39.925 + i * 1e-4, 32.837, -40 - 2 * i, hdop=1.0, satellites=8)
+        ids.append(sid)
+    t = client.get(f"/api/transfer?train={ids[0]}&test={ids[1]}")
+    assert t.status_code == 200 and t.get_json()["test_session"] == ids[1]
+    assert client.get(f"/api/transfer?train={ids[0]}&test={ids[0]}").status_code == 400
+    g = client.get(f"/api/predict-grid?session={ids[0]}&model=random_forest")
+    assert g.status_code == 200 and g.get_json()["cells"]
+    assert client.get(f"/api/predict-grid?session={ids[0]}&model=evil").status_code == 400
+
+
+def test_low_quality_points_are_excluded(client):
+    sid = db.create_session("q")
+    for i in range(12):
+        db.insert_measurement(sid, 39.925 + i * 1e-4, 32.837, -40 - i, hdop=1.0, satellites=8)
+    db.insert_measurement(sid, 39.93, 32.84, -99, hdop=9.9, satellites=3)
+    assert client.get(f"/api/compare?session={sid}").get_json()["excluded_low_quality"] == 1

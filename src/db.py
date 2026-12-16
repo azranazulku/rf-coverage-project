@@ -47,6 +47,7 @@ EXTRA_MEASUREMENT_COLUMNS = {
     "hdop": "REAL",
     "ssid": "TEXT",
     "freq_mhz": "INTEGER",
+    "stop_label": "TEXT",
 }
 
 
@@ -130,6 +131,7 @@ def stop_session():
     session_id = active_session_id()
     if session_id is None:
         return None
+    set_state("active_stop", None)
     with connect() as conn:
         conn.execute(
             "UPDATE sessions SET ended_at = ? WHERE id = ? AND ended_at IS NULL",
@@ -174,6 +176,29 @@ def update_session_reference(session_id, ref_lat, ref_lon):
         return cur.rowcount > 0
 
 
+def set_session_notes(session_id, notes):
+    with connect() as conn:
+        cur = conn.execute("UPDATE sessions SET notes = ? WHERE id = ?", (notes, session_id))
+        return cur.rowcount > 0
+
+
+# --- static stops (repeatability test) --------------------------------------
+
+def active_stop():
+    value, _ = get_state("active_stop")
+    return value
+
+
+def start_stop(label):
+    set_state("active_stop", label)
+
+
+def end_stop():
+    label = active_stop()
+    set_state("active_stop", None)
+    return label
+
+
 def delete_session(session_id):
     if active_session_id() == session_id:
         stop_session()
@@ -186,13 +211,13 @@ def delete_session(session_id):
 # --- measurements ----------------------------------------------------------
 
 def insert_measurement(session_id, lat, lon, signal_dbm, satellites=None, hdop=None,
-                       ssid=None, freq_mhz=None, timestamp=None):
+                       ssid=None, freq_mhz=None, timestamp=None, stop_label=None):
     with connect() as conn:
         conn.execute(
             "INSERT INTO measurements (session_id, timestamp, latitude, longitude, signal_dbm, "
-            "satellites, hdop, ssid, freq_mhz) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "satellites, hdop, ssid, freq_mhz, stop_label) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (session_id, timestamp or now_iso(), lat, lon, signal_dbm, satellites, hdop,
-             ssid, freq_mhz),
+             ssid, freq_mhz, stop_label),
         )
 
 
