@@ -10,7 +10,7 @@
 ## On site
 1. Turn on the phone hotspot. Leave the phone at a **fixed spot** — it is the signal source.
 2. Power the Pi. After ~1 minute the phone shows 1 connected device.
-3. Open the **RF Survey** app on the phone (`http://cleopatra.local:5000/control`).
+3. Open the **RF Survey** app on the phone.
 4. Wait for **GPS fix: Yes** (can take a few minutes after a cold start).
 5. Stand next to the phone, keep "Use my current GPS position as the reference point" ticked,
    enter a session name and tap **Start recording**.
