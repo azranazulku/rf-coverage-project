@@ -86,7 +86,15 @@ function applySessionSelection() {
   } else {
     info.textContent = 'Every session together.';
   }
-  $('session-notes').textContent = session && session.notes ? `Notes: ${session.notes}` : '';
+  const wx = w => (w ? `${Math.round(w.temperature_c)}°C, ${w.description}, ${w.humidity_pct}% humidity, wind ${w.wind_kmh} km/h${w.precipitation_mm ? `, ${w.precipitation_mm} mm` : ''}` : null);
+  const parts = [];
+  if (session && session.notes) parts.push(`Notes: ${session.notes}`);
+  if (session && session.weather) {
+    const a = wx(session.weather.start), b = wx(session.weather.end);
+    if (a) parts.push(`Weather at start: ${a}`);
+    if (b) parts.push(`Weather at end: ${b}`);
+  }
+  $('session-notes').textContent = parts.join(' · ');
   $('notes-btn').classList.toggle('hidden', !session);
   $('save-ref-btn').classList.add('hidden');
   fillTransferSelects();

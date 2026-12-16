@@ -44,6 +44,9 @@
     border-radius: 8px; padding: 8px 10px; font-size: 12px; margin-top: 10px; line-height: 1.4; }
   #mini-map { height: 240px; border-radius: 10px; }
   .links { display: flex; gap: 8px; }
+  .wx-main { display: flex; gap: 14px; align-items: center; }
+  .wx-icon { font-size: 44px; line-height: 1; }
+  .wx-temp { font-size: 34px; font-weight: 700; font-variant-numeric: tabular-nums; }
   .stop-box { margin-top: 12px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); }
   .bad-box { background: rgba(229, 72, 77, 0.12); border-color: rgba(229, 72, 77, 0.45); color: var(--bad); }
   .links a, .links button { font-size: 12px; padding: 10px; }
@@ -113,6 +116,23 @@
     <div class="row"><span>HDOP (lower is better)</span><span id="gps-hdop">—</span></div>
     <div class="row"><span>Best SNR</span><span id="gps-snr">—</span></div>
     <div class="warn-box hidden" id="gps-warning"></div>
+  </div>
+
+  <div class="card">
+    <div class="section-title">Weather</div>
+    <div class="wx-main">
+      <div class="wx-icon" id="wx-icon">·</div>
+      <div>
+        <div class="wx-temp" id="wx-temp">—</div>
+        <div class="muted" id="wx-desc">waiting for data</div>
+      </div>
+    </div>
+    <div class="row" style="margin-top:8px;"><span>Humidity</span><span id="wx-hum">—</span></div>
+    <div class="row"><span>Precipitation</span><span id="wx-rain">—</span></div>
+    <div class="row"><span>Wind</span><span id="wx-wind">—</span></div>
+    <div class="row"><span>Cloud cover</span><span id="wx-cloud">—</span></div>
+    <div class="warn-box hidden" id="wx-wet">Wet conditions: rain itself barely affects Wi-Fi over these distances, but wet foliage and surfaces can add a few dB of loss. The weather is saved with the session.</div>
+    <div class="hint" id="wx-updated"></div>
   </div>
 
   <div class="card">

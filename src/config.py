@@ -55,6 +55,9 @@ DEFAULT_TX_POWER_DBM = _env_float("RF_DEFAULT_TX_POWER_DBM", 20)
 MAX_HDOP = _env_float("RF_MAX_HDOP", 2.5)
 MIN_SATELLITES = _env_int("RF_MIN_SATELLITES", 4)
 
+# Automatic weather from Open-Meteo (needs internet through the hotspot). "off" disables it.
+WEATHER_ENABLED = os.environ.get("RF_WEATHER", "on").strip().lower() != "off"
+
 WEAK_SIGNAL_THRESHOLD_DBM = -80
 
 # A collector heartbeat older than this is shown as "offline".

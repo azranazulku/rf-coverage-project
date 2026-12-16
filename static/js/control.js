@@ -122,6 +122,35 @@ function renderPower(c) {
   }
 }
 
+function weatherIcon(w) {
+  const c = w.code;
+  if (c === 0 || c === 1) return w.is_day ? '\u2600\ufe0f' : '\ud83c\udf19';
+  if (c === 2) return '\u26c5';
+  if (c === 3) return '\u2601\ufe0f';
+  if (c === 45 || c === 48) return '\ud83c\udf2b\ufe0f';
+  if ([71, 73, 75, 77, 85, 86].includes(c)) return '\ud83c\udf28\ufe0f';
+  if ([95, 96, 99].includes(c)) return '\u26c8\ufe0f';
+  if (c >= 51) return '\ud83c\udf27\ufe0f';
+  return '\u00b7';
+}
+
+function renderWeather(c) {
+  const w = c && c.weather;
+  if (!w) {
+    setText('wx-desc', c ? 'no weather yet (needs internet via the hotspot)' : 'waiting for data');
+    return;
+  }
+  setText('wx-icon', weatherIcon(w));
+  setText('wx-temp', `${Math.round(w.temperature_c)}\u00b0C`);
+  setText('wx-desc', w.description);
+  setText('wx-hum', w.humidity_pct != null ? `${w.humidity_pct}%` : '\u2014');
+  setText('wx-rain', w.precipitation_mm != null ? `${w.precipitation_mm} mm` : '\u2014');
+  setText('wx-wind', w.wind_kmh != null ? `${w.wind_kmh} km/h` : '\u2014');
+  setText('wx-cloud', w.cloud_cover_pct != null ? `${w.cloud_cover_pct}%` : '\u2014');
+  $('wx-wet').classList.toggle('hidden', !w.wet);
+  setText('wx-updated', w.time ? `Open-Meteo, ${w.time.replace('T', ' ')} local time` : 'Open-Meteo');
+}
+
 let holdStartCount = null;
 
 function renderStop(s) {
@@ -181,6 +210,7 @@ async function poll() {
     renderCollector(s);
     renderSession(s);
     renderPower(s.collector);
+    renderWeather(s.collector);
     renderStop(s);
     await renderTrack();
   } catch (e) {

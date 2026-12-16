@@ -25,6 +25,12 @@ Measurements contain precise GPS positions. Real field data is never committed:
 `data/`, `*.db`, `*.csv` and `*.geojson` are git-ignored. Only use generated mock
 data in public examples.
 
+## Third-party service
+
+The collector asks Open-Meteo for the current weather about every 10 minutes. Only coordinates rounded to
+2 decimals (about 1 km) are sent; the exact survey position never leaves the device. Set `RF_WEATHER=off`
+in `.env` to disable it.
+
 ## Reporting a vulnerability
 
 Please open a private security advisory on GitHub (Security → Advisories → Report a vulnerability)

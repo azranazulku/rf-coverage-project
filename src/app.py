@@ -87,6 +87,10 @@ def create_app():
         data = request.get_json(silent=True)
         return data if isinstance(data, dict) else {}
 
+    def latest_weather():
+        status, _ = db.get_state("collector_status", {})
+        return (status or {}).get("weather")
+
     def current_position():
         status, _ = db.get_state("collector_status", {})
         gps = (status or {}).get("gps") or {}
@@ -330,6 +334,7 @@ def create_app():
         notes = str(body.get("notes") or "").strip()[:MAX_NOTES]
         if notes:
             db.set_session_notes(session_id, notes)
+        db.set_session_weather(session_id, "start", latest_weather())
         result = db.get_session(session_id)
         if body.get("reference_here") and ref is None:
             result["warning"] = ("Recording started, but the GPS has no fix yet, so the reference "
@@ -342,6 +347,7 @@ def create_app():
         session_id = db.stop_session()
         if session_id is None:
             return jsonify(error="No session is being recorded."), 409
+        db.set_session_weather(session_id, "end", latest_weather())
         return jsonify(db.get_session(session_id))
 
     @app.route("/api/sessions/<int:session_id>/reference", methods=["POST"])

@@ -144,3 +144,12 @@ def test_low_quality_points_are_excluded(client):
         db.insert_measurement(sid, 39.925 + i * 1e-4, 32.837, -40 - i, hdop=1.0, satellites=8)
     db.insert_measurement(sid, 39.93, 32.84, -99, hdop=9.9, satellites=3)
     assert client.get(f"/api/compare?session={sid}").get_json()["excluded_low_quality"] == 1
+
+
+def test_weather_snapshots_on_start_and_stop(client):
+    db.set_state("collector_status", {"weather": {"temperature_c": 7.0, "description": "Overcast"}})
+    sid = client.post("/api/sessions/start", json={"name": "w"}, headers=PIN).get_json()["id"]
+    db.set_state("collector_status", {"weather": {"temperature_c": 5.0, "description": "Light rain"}})
+    client.post("/api/sessions/stop", headers=PIN)
+    w = client.get(f"/api/sessions/{sid}").get_json()["weather"]
+    assert w["start"]["temperature_c"] == 7.0 and w["end"]["description"] == "Light rain"

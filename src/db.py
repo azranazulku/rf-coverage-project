@@ -50,6 +50,11 @@ EXTRA_MEASUREMENT_COLUMNS = {
     "stop_label": "TEXT",
 }
 
+# Columns added to sessions after the first version.
+EXTRA_SESSION_COLUMNS = {
+    "weather": "TEXT",  # JSON: {"start": {...}, "end": {...}}
+}
+
 
 def now_iso():
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
@@ -78,6 +83,10 @@ def init_db():
             if column not in existing:
                 # Column names come from the constant above, not from user input.
                 conn.execute(f"ALTER TABLE measurements ADD COLUMN {column} {col_type}")
+        existing = {row["name"] for row in conn.execute("PRAGMA table_info(sessions)")}
+        for column, col_type in EXTRA_SESSION_COLUMNS.items():
+            if column not in existing:
+                conn.execute(f"ALTER TABLE sessions ADD COLUMN {column} {col_type}")  # nosec B608
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_measurements_session ON measurements(session_id)"
         )
@@ -148,6 +157,15 @@ def finish_session(session_id):
                      (now_iso(), session_id))
 
 
+def _session_dict(row):
+    session = dict(row)
+    try:
+        session["weather"] = json.loads(session["weather"]) if session.get("weather") else None
+    except ValueError:
+        session["weather"] = None
+    return session
+
+
 def get_session(session_id):
     with connect() as conn:
         row = conn.execute(
@@ -155,7 +173,7 @@ def get_session(session_id):
             "LEFT JOIN measurements m ON m.session_id = s.id WHERE s.id = ? GROUP BY s.id",
             (session_id,),
         ).fetchone()
-    return dict(row) if row else None
+    return _session_dict(row) if row else None
 
 
 def list_sessions():
@@ -164,7 +182,19 @@ def list_sessions():
             "SELECT s.*, COUNT(m.id) AS point_count FROM sessions s "
             "LEFT JOIN measurements m ON m.session_id = s.id GROUP BY s.id ORDER BY s.id DESC"
         ).fetchall()
-    return [dict(r) for r in rows]
+    return [_session_dict(r) for r in rows]
+
+
+def set_session_weather(session_id, moment, weather):
+    """Store a weather snapshot under 'start' or 'end' of a session."""
+    session = get_session(session_id)
+    if session is None or weather is None:
+        return False
+    data = session["weather"] or {}
+    data[moment] = weather
+    with connect() as conn:
+        conn.execute("UPDATE sessions SET weather = ? WHERE id = ?", (json.dumps(data), session_id))
+    return True
 
 
 def update_session_reference(session_id, ref_lat, ref_lon):

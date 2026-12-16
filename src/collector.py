@@ -22,6 +22,7 @@ import time
 import config
 import db
 import power
+import weather
 import wifi
 from gps import GpsState
 
@@ -36,7 +37,7 @@ def _stop(_signum, _frame):
     _running = False
 
 
-def publish_status(mode, gps_connected, gps_state, link, session_id, health=None):
+def publish_status(mode, gps_connected, gps_state, link, session_id, health=None, wx=None):
     db.set_state("collector_status", {
         "mode": mode,
         "gps_connected": gps_connected,
@@ -45,6 +46,7 @@ def publish_status(mode, gps_connected, gps_state, link, session_id, health=None
         "recording_session_id": session_id,
         "active_stop": db.active_stop() if session_id is not None else None,
         "power": health,
+        "weather": wx,
         "time": db.now_iso(),
     })
 
@@ -62,6 +64,25 @@ class HealthReader:
         if now - self.at >= POWER_INTERVAL_S:
             self.last, self.at = self.reader(), now
         return self.last
+
+
+def weather_position(gps_state, session_id):
+    """Where to ask for weather: GPS fix, else the session's reference, else the default."""
+    if gps_state.fix:
+        return gps_state.lat, gps_state.lon
+    if session_id is not None:
+        session = db.get_session(session_id)
+        if session and session["ref_lat"] is not None:
+            return session["ref_lat"], session["ref_lon"]
+    return config.DEFAULT_REF_LAT, config.DEFAULT_REF_LON
+
+
+def make_weather_reader():
+    return weather.WeatherReader() if config.WEATHER_ENABLED else None
+
+
+def read_weather(reader, gps_state, session_id):
+    return reader.get(*weather_position(gps_state, session_id)) if reader else None
 
 
 def record_if_active(session_id, gps_state, link):
@@ -88,6 +109,7 @@ def run_hardware():
 
     gps_state = GpsState()
     health = HealthReader()
+    wx = make_weather_reader()
     ser = None
     last_beat = 0.0
     print(f"Collector started (GPS {config.GPS_PORT}, Wi-Fi {config.WIFI_IFACE}). Ctrl+C to stop.")
@@ -98,8 +120,9 @@ def run_hardware():
                 print(f"GPS connected on {config.GPS_PORT}")
             except (serial.SerialException, OSError) as exc:
                 gps_state = GpsState()
+                session_id = db.active_session_id()
                 publish_status("hardware", False, gps_state, wifi.read_link(config.WIFI_IFACE),
-                               db.active_session_id(), health.get())
+                               session_id, health.get(), read_weather(wx, gps_state, session_id))
                 print(f"GPS not available ({exc}); retrying in 3 s")
                 time.sleep(3)
                 continue
@@ -120,7 +143,8 @@ def run_hardware():
             if new_epoch and record_if_active(session_id, gps_state, link):
                 sig = link["signal_dbm"] if link else None
                 print(f"session {session_id} | {gps_state.lat:.6f}, {gps_state.lon:.6f} | {sig} dBm")
-            publish_status("hardware", True, gps_state, link, session_id, health.get())
+            publish_status("hardware", True, gps_state, link, session_id, health.get(),
+                           read_weather(wx, gps_state, session_id))
             last_beat = now
 
     if ser is not None:
@@ -147,6 +171,7 @@ def run_mock(interval_s=1.0, max_radius_m=180.0):
     # Simulation only, not security related.
     rng = random.Random()  # nosec B311
     gps_state = GpsState()
+    wx = make_weather_reader()
     x = y = 0.0
     heading = rng.uniform(0, 2 * math.pi)
     print("Mock collector started (no hardware). Ctrl+C to stop.")
@@ -177,7 +202,8 @@ def run_mock(interval_s=1.0, max_radius_m=180.0):
             print(f"session {session_id} | {lat:.6f}, {lon:.6f} | {link['signal_dbm']} dBm (mock)")
         mock_health = {"temp_c": round(rng.uniform(48, 56), 1),
                        "flags": power.parse_throttled("throttled=0x0")}
-        publish_status("mock", True, gps_state, link, session_id, mock_health)
+        publish_status("mock", True, gps_state, link, session_id, mock_health,
+                       read_weather(wx, gps_state, session_id))
         time.sleep(interval_s)
 
 

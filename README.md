@@ -26,7 +26,11 @@ measured, and the same phone runs the control app (an installable web app).
 - **Predicted coverage map** from any model, drawn on the dashboard map.
 - **Quality filter**: points with HDOP above 2.5 or fewer than 4 satellites are left out of the analysis.
 - **Pi health**: under-voltage / throttling and CPU temperature shown on the phone (power banks often sag).
-- **Session notes** (weather, place, phone, band) and **result downloads** (CSV, JSON, SVG charts) for the report.
+- **Automatic weather** from Open-Meteo (temperature, humidity, precipitation, wind, cloud cover), shown live on
+  the phone and saved with each session at start and end. At 2.4/5 GHz and a few hundred metres rain itself
+  attenuates very little (raindrop scattering matters above about 10 GHz), but wet foliage and surfaces can add
+  a few dB, so conditions are recorded rather than guessed.
+- **Session notes** (place, phone, band) and **result downloads** (CSV, JSON, SVG charts) for the report.
 - **Runs by itself**: two systemd services start at boot; no terminal needed in the field.
 - **Mock mode**: the whole system can be developed and demonstrated without hardware.
 
