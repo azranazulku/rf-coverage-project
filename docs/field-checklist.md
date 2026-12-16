@@ -8,7 +8,7 @@
 - [ ] Control PIN saved on the phone (open `/control` once and start/stop a test session)
 
 ## On site
-1. Turn on the phone hotspot. Leave the phone at a **fixed spot** — it is the signal source.
+1. Turn on the phone hotspot. Leave the phone at a **fixed spot** , it is the signal source.
 2. Power the Pi. After ~1 minute the phone shows 1 connected device.
 3. Open the **RF Survey** app on the phone.
 4. Wait for **GPS fix: Yes** (can take a few minutes after a cold start).
