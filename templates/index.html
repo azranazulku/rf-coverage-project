@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RF Coverage Survey</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="{{ url_for('static', filename='icons/icon-192.png') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='vendor/leaflet/leaflet.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+<style>
+  #app { display: flex; flex-direction: column; height: 100%; }
+  header {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding: 12px 16px; background: var(--panel); border-bottom: 1px solid var(--border); z-index: 20;
+  }
+  header h1 { font-size: 15px; font-weight: 600; margin: 0; white-space: nowrap; }
+  header h1 span { color: var(--muted); font-weight: 400; }
+  #status-bar { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+  .stat { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.2; }
+  .stat .label { font-size: 9px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+  .stat .value { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  #panel-toggle {
+    display: none; background: var(--panel-2); border: 1px solid var(--border); color: var(--text);
+    border-radius: 6px; padding: 6px 10px; font-size: 12px; cursor: pointer;
+  }
+  #body-row { flex: 1; display: flex; min-height: 0; position: relative; }
+  #map { flex: 1; width: 100%; }
+  #side-panel {
+    width: 310px; flex-shrink: 0; background: var(--panel); border-left: 1px solid var(--border);
+    overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 18px;
+  }
+  .legend-row { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); margin: 3px 0; }
+  .legend-swatch { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+  #playback-time { font-size: 11px; color: var(--muted); text-align: center; margin-top: 4px; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  #compare-result { font-size: 12px; margin-top: 10px; }
+  .metric-row { display: flex; justify-content: space-between; margin: 4px 0; }
+  .metric-row b { font-variant-numeric: tabular-nums; }
+  @media (max-width: 760px) {
+    #panel-toggle { display: inline-block; }
+    #side-panel {
+      position: absolute; right: 0; top: 0; bottom: 0; transform: translateX(100%);
+      transition: transform .2s ease; z-index: 1000; box-shadow: -4px 0 16px rgba(0,0,0,0.4);
+      width: 85vw; max-width: 330px;
+    }
+    #side-panel.open { transform: translateX(0); }
+    #status-bar .stat.optional { display: none; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>RF Coverage Survey <span>&mdash; dashboard</span></h1>
+    <div id="status-bar">
+      <div class="stat">
+        <span class="label"><span class="dot" id="live-dot"></span>Signal</span>
+        <span class="value" id="signal-value">&mdash;</span>
+      </div>
+      <div class="stat">
+        <span class="label">Points</span>
+        <span class="value" id="point-count">0</span>
+      </div>
+      <div class="stat optional">
+        <span class="label">Last point</span>
+        <span class="value" id="last-update">&mdash;</span>
+      </div>
+      <a class="ghost-btn" href="/control" style="flex:0;white-space:nowrap;">Phone control</a>
+    </div>
+    <button id="panel-toggle" type="button">Panel ☰</button>
+  </header>
+
+  <div id="body-row">
+    <div id="map"></div>
+
+    <aside id="side-panel">
+      <div>
+        <div class="section-title">Session</div>
+        <select id="session-select" class="input"></select>
+        <div class="hint" id="session-info"></div>
+      </div>
+
+      <div>
+        <div class="section-title">View</div>
+        <div class="btn-row">
+          <button class="toggle-btn active" data-mode="points" type="button">Points</button>
+          <button class="toggle-btn" data-mode="heat" type="button">Heatmap</button>
+          <button class="toggle-btn" data-mode="route" type="button">Route</button>
+        </div>
+        <div style="margin-top:10px;">
+          <div class="legend-row"><span class="legend-swatch" style="background:#33c17a"></span> ≥ -60 dBm (strong)</div>
+          <div class="legend-row"><span class="legend-swatch" style="background:#e6b800"></span> -60 … -75 dBm (medium)</div>
+          <div class="legend-row"><span class="legend-swatch" style="background:#e5484d"></span> &lt; -75 dBm (weak)</div>
+          <div class="legend-row"><span class="legend-swatch" style="background:#8b909c"></span> no Wi-Fi connection</div>
+          <div class="legend-row"><span class="legend-swatch" style="background:#a855f7"></span> reference point (source)</div>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-title">Statistics</div>
+        <div class="stat-grid">
+          <div class="stat-tile"><div class="label">Min</div><div class="value" id="stat-min">—</div></div>
+          <div class="stat-tile"><div class="label">Max</div><div class="value" id="stat-max">—</div></div>
+          <div class="stat-tile"><div class="label">Mean</div><div class="value" id="stat-avg">—</div></div>
+          <div class="stat-tile"><div class="label">Std. dev.</div><div class="value" id="stat-std">—</div></div>
+          <div class="stat-tile"><div class="label">Weak points</div><div class="value" id="stat-weak">—</div></div>
+          <div class="stat-tile"><div class="label">Area (km²)</div><div class="value" id="stat-area">—</div></div>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-title">Playback</div>
+        <div class="btn-row" style="margin-bottom:8px;">
+          <button class="ghost-btn" id="play-btn" type="button">▶ Play</button>
+          <button class="ghost-btn" id="reset-playback-btn" type="button">⟲ All</button>
+        </div>
+        <input type="range" id="playback-slider" min="0" max="0" value="0" step="1">
+        <div id="playback-time">showing all points</div>
+      </div>
+
+      <div>
+        <div class="section-title">ML vs. Okumura-Hata</div>
+        <div class="field-row">
+          <div class="field"><label for="ref-lat">Reference lat</label><input id="ref-lat" inputmode="decimal"></div>
+          <div class="field"><label for="ref-lon">Reference lon</label><input id="ref-lon" inputmode="decimal"></div>
+        </div>
+        <div class="field-row">
+          <div class="field"><label for="ref-freq">Frequency (MHz)</label><input id="ref-freq" inputmode="decimal" placeholder="auto"></div>
+          <div class="field"><label for="ref-tx">Tx power (dBm)</label><input id="ref-tx" inputmode="decimal" value="20"></div>
+        </div>
+        <button class="primary-btn" id="compare-btn" type="button">Compare</button>
+        <div class="hint">Drag the purple marker to move the reference point. Frequency defaults to the median
+          measured channel. Needs at least 10 points. Errors are 5-fold cross-validated.</div>
+        <button class="ghost-btn hidden" id="save-ref-btn" type="button" style="margin-top:8px;width:100%;">Save reference to this session</button>
+        <div class="error hidden" id="compare-error"></div>
+        <div id="compare-result" class="hidden">
+          <div class="metric-row"><span id="rmse-ml-label">Best ML model RMSE</span><b id="rmse-ml">—</b></div>
+          <div class="metric-row"><span>Okumura-Hata RMSE</span><b id="rmse-ok">—</b></div>
+          <div class="metric-row"><span>Okumura-Hata bias</span><b id="bias-ok">—</b></div>
+          <div class="metric-row"><span>Improvement</span><b id="improvement">—</b></div>
+          <div id="rmse-bars" style="margin-top:10px;"></div>
+          <div id="compare-chart" style="margin-top:10px;"></div>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-title">Export</div>
+        <div class="btn-row">
+          <a class="ghost-btn" id="export-csv" href="/api/export?format=csv">CSV</a>
+          <a class="ghost-btn" id="export-geojson" href="/api/export?format=geojson">GeoJSON</a>
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script src="{{ url_for('static', filename='vendor/leaflet/leaflet.js') }}"></script>
+<script src="{{ url_for('static', filename='vendor/leaflet-heat/leaflet-heat.js') }}"></script>
+<script src="{{ url_for('static', filename='js/common.js') }}"></script>
+<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+# Secrets and local configuration
+.env
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+
+# Measurement data (may contain precise locations - never commit real field data)
+data/*
+!data/.gitkeep
+*.db
+*.db-wal
+*.db-shm
+*.csv
+*.geojson
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
+*.zip
