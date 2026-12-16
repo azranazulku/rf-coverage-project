@@ -91,7 +91,7 @@ The script installs the packages, creates `.env` with a random **control PIN**, 
 `rf-web` and `rf-collector` services. It prints the PIN and the URLs at the end.
 To update later: `bash deploy/update.sh` (pulls, refreshes the systemd units, restarts).
 
-On the phone open `http://<hostname>.local:5000/control` and use *Share → Add to Home Screen*.
+On the phone open `**********` and use *Share → Add to Home Screen*.
 
 See [docs/field-checklist.md](docs/field-checklist.md) for the complete field procedure.
 
